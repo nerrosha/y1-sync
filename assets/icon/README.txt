@@ -15,3 +15,17 @@ NSBitmapImageRep (16, 32, 64, 128, 256, 512, 1024 px), name them
 icon_16x16.png … icon_512x512@2x.png in AppIcon.iconset, then
     iconutil -c icns AppIcon.iconset -o Resources/AppIcon.icns
 The iconset folder is not committed. assets/icon.png (README) is AppIcon.svg at 256 px.
+
+AppIcon.icon       Icon Composer document (macOS 26+): cloud.svg and face.svg cut from
+                   AppIcon.svg (viewBox 8 8 240 240, so the system squircle replaces the
+                   drawn one). icon.json gives the appearances:
+                     default  sky #7CC6F2 fill, black cloud, white eyes and note
+                     dark     navy #18233A fill, sky-blue cloud, navy eyes and note
+                     tinted   white cloud, black eyes and note (the system tints them)
+                   build-app.sh compiles it with `xcrun actool` into Assets.car and sets
+                   CFBundleIconName; without actool the app falls back to AppIcon.icns.
+                   Preview any appearance without Xcode's UI:
+                     "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool" \
+                       assets/icon/AppIcon.icon --export-image --output-file dark.png \
+                       --platform macOS --rendition Dark --width 1024 --height 1024 --scale 1
+                   (renditions: Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark)

@@ -41,6 +41,27 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Y1SyncApp"
 cp "$CLI" "$OUT_DIR/y1sync"
 cp "Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+
+# Appearance-aware icon (light, dark, clear, tinted) for macOS 26 and later,
+# compiled from the Icon Composer document. Without it the system darkens the
+# flat .icns itself in Dark mode and the black cloud vanishes into the dark
+# background. AppIcon.icns above stays as the fallback for older macOS.
+ICON_NAME_KEY=""
+if xcrun --find actool >/dev/null 2>&1 && [ -d "assets/icon/AppIcon.icon" ]; then
+    ICON_TMP="$(mktemp -d)"
+    if xcrun actool "$PWD/assets/icon/AppIcon.icon" --compile "$ICON_TMP" \
+            --app-icon AppIcon --platform macosx --minimum-deployment-target 14.0 \
+            --output-partial-info-plist "$ICON_TMP/partial.plist" >/dev/null 2>&1 \
+       && [ -f "$ICON_TMP/Assets.car" ]; then
+        cp "$ICON_TMP/Assets.car" "$APP/Contents/Resources/Assets.car"
+        ICON_NAME_KEY="<key>CFBundleIconName</key>        <string>AppIcon</string>"
+    else
+        echo "note: actool could not compile the icon; using AppIcon.icns only"
+    fi
+    rm -rf "$ICON_TMP"
+else
+    echo "note: actool not found (needs full Xcode); using AppIcon.icns only"
+fi
 # Fonts and UI sounds are loaded from Contents/Resources at run time (they are
 # deliberately not SwiftPM resources — see Theme/ResourceLocator.swift).
 for dir in Fonts Sounds; do
@@ -66,6 +87,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>     <string>APPL</string>
     <key>CFBundleExecutable</key>      <string>Y1SyncApp</string>
     <key>CFBundleIconFile</key>        <string>AppIcon</string>
+    $ICON_NAME_KEY
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
     <!-- Regular app: without this the process has no Dock icon and the
          window cannot become key. -->
@@ -76,8 +98,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc signature: unsigned bundles are killed on launch on Apple silicon.
-codesign --force --deep --sign - "$APP" 2>/dev/null || \
+# Signed in a temporary folder and copied back: in a synced folder (iCloud
+# Desktop & Documents) the system marks a bundle with an asset catalog with
+# Finder info, which codesign refuses as "detritus".
+SIGN_TMP="$(mktemp -d)"
+if ditto "$APP" "$SIGN_TMP/$APP_NAME.app" \
+   && xattr -cr "$SIGN_TMP/$APP_NAME.app" \
+   && codesign --force --deep --sign - "$SIGN_TMP/$APP_NAME.app" 2>/dev/null; then
+    rm -rf "$APP"
+    ditto "$SIGN_TMP/$APP_NAME.app" "$APP"
+else
     echo "note: ad-hoc codesign failed; the app may need a right-click > Open"
+fi
+rm -rf "$SIGN_TMP"
 
 echo
 echo "Built: $APP"
