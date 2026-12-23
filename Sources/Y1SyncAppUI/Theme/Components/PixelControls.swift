@@ -54,6 +54,8 @@ enum CheckState: Equatable { case on, off, mixed }
 struct PixelCheckbox: View {
     let state: CheckState
     var label: String?
+    /// Smaller, soft-ink label for a footer setting.
+    var quiet = false
     let action: () -> Void
 
     @Environment(\.palette) private var p
@@ -75,9 +77,10 @@ struct PixelCheckbox: View {
                     case .off: EmptyView()
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: quiet ? 14 : 16, height: quiet ? 14 : 16)
                 if let label {
-                    Text(label).font(.system(size: 14)).foregroundStyle(p.ink).lineLimit(1)
+                    Text(label).font(.system(size: quiet ? 12.5 : 14))
+                        .foregroundStyle(quiet ? p.inkSoft : p.ink).lineLimit(1)
                 }
             }
             .contentShape(Rectangle())
@@ -93,14 +96,16 @@ struct PixelCheckbox: View {
 struct PixelToggle: View {
     let title: String
     @Binding var isOn: Bool
+    var quiet = false
 
-    init(_ title: String, isOn: Binding<Bool>) {
+    init(_ title: String, isOn: Binding<Bool>, quiet: Bool = false) {
         self.title = title
         self._isOn = isOn
+        self.quiet = quiet
     }
 
     var body: some View {
-        PixelCheckbox(state: isOn ? .on : .off, label: title) { isOn.toggle() }
+        PixelCheckbox(state: isOn ? .on : .off, label: title, quiet: quiet) { isOn.toggle() }
     }
 }
 

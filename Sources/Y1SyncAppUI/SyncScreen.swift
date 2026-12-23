@@ -3,8 +3,9 @@ import AppKit
 import UniformTypeIdentifiers
 import Y1SyncCore
 
-/// Sync tab: three numbered boxes — 1 Player, 2 Music, 3 Copy — so the order
-/// is obvious without a wizard. The one primary button lives in box 3.
+/// Sync tab as one calm step at a time: connect the player, choose the music
+/// folder, compare, then review and copy. Only the current step gets a card;
+/// what is already set sits in a slim line at the top.
 struct SyncScreen: View {
     @Bindable var model: AppModel
     @Binding var showAlbumPicker: Bool
@@ -14,166 +15,356 @@ struct SyncScreen: View {
     @State private var showAlbums = true
     @Environment(\.palette) private var p
 
-    var body: some View {
-        HStack(alignment: .top, spacing: Pixel.gap) {
-            VStack(spacing: Pixel.gap) {
-                playerBox
-                musicBox
-                Spacer(minLength: 0)
-            }
-            .frame(width: 320)
+    enum Step: Equatable { case connect, folder, compare, review }
 
-            copyBox
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    /// Which step to show, from the existing state only.
+    var step: Step {
+        if model.selectedDevice == nil { return .connect }
+        if model.libraryFolder == nil { return .folder }
+        if model.plan != nil { return .review }
+        switch model.phase {
+        case .syncing, .done: return .review
+        default: return .compare
         }
     }
 
-    // MARK: - 1 Player
-
-    private var playerBox: some View {
-        PixelBox(title: "Player", step: 1) {
-            if model.devices.isEmpty {
-                // The single most common reason a Y1 doesn't appear.
-                Notice(kind: .warn,
-                       text: Wording.noPlayer + ". It won't mount until you do.")
-                plugInHero
-            } else {
-                PixelField {
-                    Menu {
-                        ForEach(model.devices, id: \.url) { d in
-                            Button(d.displayLabel) { model.choose(d) }
-                        }
-                    } label: {
-                        Text(model.selectedDevice?.displayLabel ?? "Choose a player")
-                            .font(.system(size: 14))
-                            .foregroundStyle(p.ink)
-                            .lineLimit(1)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.visible)
+    var body: some View {
+        Group {
+            switch step {
+            case .connect:
+                centered { connectCard }
+            case .folder:
+                VStack(spacing: Pixel.gap) {
+                    contextBar
+                    centered { folderCard }
+                }
+            case .compare:
+                VStack(spacing: Pixel.gap) {
+                    contextBar
+                    centered { compareCard }
+                }
+            case .review:
+                VStack(spacing: Pixel.gap) {
+                    contextBar
+                    copyBox
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // A music folder can be dropped anywhere on the tab, at any step.
+        .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
+    }
 
-            if model.selectedDevice != nil {
-                firmwareRow
+    /// A step card in the middle of the free space.
+    private func centered<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The rounded card every single step uses.
+    private func stepCard<C: View>(width: CGFloat, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 14) { content() }
+            .padding(.horizontal, 28).padding(.vertical, 26)
+            .frame(maxWidth: width)
+            .foregroundStyle(p.ink)
+            .pixelFrame(fill: p.card, border: p.ink)
+    }
+
+    private func stepHeading(_ text: String) -> some View {
+        Text(text)
+            .font(.pixel(22, bold: true))
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func stepLine(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14))
+            .foregroundStyle(p.inkSoft)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(p.hairline).frame(height: Pixel.hairline)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: - Step 1: connect
+
+    private var connectCard: some View {
+        stepCard(width: 460) {
+            PlayerIllustration(caption: true, flanked: true)
+                .padding(.bottom, 4)
+
+            stepHeading(Wording.connectHeading)
+            stepLine(Wording.connectPlayer)
+
+            // Volumes were found but none is chosen yet: let the user pick.
+            if !model.devices.isEmpty {
+                devicePicker.frame(maxWidth: 280)
             }
 
             if let notice = model.connectionNotice {
                 // "… disconnected." is not a success.
-                Notice(kind: model.selectedDevice == nil || notice.hasSuffix("disconnected.")
-                           ? .warn : .good,
-                       text: notice)
+                Notice(kind: notice.hasSuffix("disconnected.") ? .warn : .good, text: notice)
             }
 
-            HStack(spacing: 12) {
-                Button("Refresh") { model.refreshDevices() }
-                    .buttonStyle(PixelButtonStyle(compact: true))
-                    .fixedSize()
-                PixelToggle("Compare on connect", isOn: $model.autoCompare)
-                    .help("As soon as the player mounts, scan the music library and show "
-                          + "what would be copied. Nothing is written until you press Sync.")
+            Button("Refresh") { model.refreshDevices() }
+                .buttonStyle(PixelButtonStyle(compact: true))
+                .fixedSize()
+
+            hairline.padding(.top, 4)
+
+            VStack(spacing: 8) {
+                compareOnConnectToggle
+                if let folder = model.libraryFolder {
+                    savedFolderLine(folder)
+                }
             }
         }
     }
 
-    /// Decoration under the "no player" notice: the plug-in picture.
-    private var plugInHero: some View {
-        HStack(alignment: .center, spacing: 10) {
-            DoodleView(doodle: .cordLoop, size: 28)
-            AsciiArt(Ascii.plugIn)
-            DoodleView(doodle: .sparkle, size: 20)
+    /// "Music folder: Music · Change" — the remembered folder, quietly.
+    private func savedFolderLine(_ folder: URL) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder.fill").font(.system(size: 11))
+                .accessibilityHidden(true)
+            Text("Music folder: \(folder.lastPathComponent)")
+                .lineLimit(1).truncationMode(.middle)
+                .help(folder.path)
+            Text("·").accessibilityHidden(true)
+            Button("Change") { chooseFolder() }
+                .buttonStyle(.plain)
+                .underline()
+                .fixedSize()
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .font(.system(size: 12.5))
+        .foregroundStyle(p.inkSoft)
+    }
+
+    private var compareOnConnectToggle: some View {
+        PixelToggle("Compare on connect", isOn: $model.autoCompare, quiet: true)
+            .fixedSize()
+            .help("As soon as the player mounts, scan the music library and show "
+                  + "what would be copied. Nothing is written until you press Sync.")
+    }
+
+    private var devicePicker: some View {
+        PixelField {
+            Menu {
+                ForEach(model.devices, id: \.url) { d in
+                    Button(d.displayLabel) { model.choose(d) }
+                }
+            } label: {
+                Text(model.selectedDevice?.displayLabel ?? "Choose a player")
+                    .font(.system(size: 14))
+                    .foregroundStyle(p.ink)
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.visible)
+        }
+    }
+
+    // MARK: - Context bar (steps 2-4)
+
+    /// One slim line with what is already set: the player (switch, firmware,
+    /// Refresh) and the music folder (Change). Wraps to two lines when narrow.
+    private var contextBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    playerContext
+                    divider
+                    folderContext
+                    Spacer(minLength: 8)
+                    compareOnConnectToggle
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 14) {
+                        playerContext
+                        Spacer(minLength: 8)
+                        compareOnConnectToggle
+                    }
+                    HStack(spacing: 14) {
+                        folderContext
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            if let notice = model.connectionNotice {
+                Notice(kind: notice.hasSuffix("disconnected.") ? .warn : .good, text: notice)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(p.ink)
+        .pixelFrame(fill: p.card, border: p.ink, width: 2)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(p.hairline).frame(width: Pixel.hairline, height: 20)
+            .accessibilityHidden(true)
+    }
+
+    private var playerContext: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(p.good)
+                .accessibilityHidden(true)
+            if model.devices.count > 1 {
+                Menu {
+                    ForEach(model.devices, id: \.url) { d in
+                        Button(d.displayLabel) { model.choose(d) }
+                    }
+                } label: {
+                    Text(model.selectedDevice?.displayLabel ?? "Choose a player")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.visible)
+                .fixedSize()
+                .accessibilityLabel("Player")
+            } else if let device = model.selectedDevice {
+                Text(device.displayLabel)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            Text("Firmware").font(.system(size: 13)).foregroundStyle(p.inkSoft)
+                .accessibilityHidden(true)
+            firmwareMenu
+            Button("Refresh") { model.refreshDevices() }
+                .buttonStyle(PixelButtonStyle(compact: true))
+                .fixedSize()
+        }
     }
 
     /// Which software the player runs: detected from the card, changeable by hand.
-    private var firmwareRow: some View {
-        HStack(spacing: 8) {
-            Text("Firmware").font(.system(size: 13)).foregroundStyle(p.inkSoft)
-            Menu {
-                Button("Detect automatically (\(model.detectedFirmware.title))") { model.chooseFirmware(nil) }
-                Divider()
-                ForEach(Firmware.allCases) { f in
-                    Button(f.title) { model.chooseFirmware(f) }
-                }
-            } label: {
-                Text(model.firmware.title + (model.firmwareOverride == nil ? "" : " (chosen)"))
-                    .font(.system(size: 13, weight: .semibold))
+    private var firmwareMenu: some View {
+        Menu {
+            Button("Detect automatically (\(model.detectedFirmware.title))") { model.chooseFirmware(nil) }
+            Divider()
+            ForEach(Firmware.allCases) { f in
+                Button(f.title) { model.chooseFirmware(f) }
             }
-            .menuStyle(.button).buttonStyle(PixelButtonStyle(compact: true)).fixedSize()
-            .help(model.firmware.summary)
-            Spacer(minLength: 0)
+        } label: {
+            Text(model.firmware.title + (model.firmwareOverride == nil ? "" : " (chosen)"))
+                .font(.system(size: 13, weight: .semibold))
+        }
+        .menuStyle(.button).buttonStyle(PixelButtonStyle(compact: true)).fixedSize()
+        .help(model.firmware.summary)
+        .accessibilityLabel("Firmware: " + model.firmware.title)
+    }
+
+    @ViewBuilder
+    private var folderContext: some View {
+        if let folder = model.libraryFolder {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isDropTarget ? p.accent : p.ink)
+                    .accessibilityHidden(true)
+                Text(folder.lastPathComponent)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(folder.path)
+                Button("Change…") { chooseFolder() }
+                    .buttonStyle(PixelButtonStyle(compact: true))
+                    .fixedSize()
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            Text("No music folder yet")
+                .font(.system(size: 13))
+                .foregroundStyle(p.inkSoft)
         }
     }
 
-    // MARK: - 2 Music
+    // MARK: - Step 2: music folder
 
-    private var musicBox: some View {
-        PixelBox(title: "Music", step: 2) {
+    private var folderCard: some View {
+        stepCard(width: 460) {
+            stepHeading("Choose your music folder")
+            stepLine("The folder with your albums. Nothing in it is changed.")
+
             VStack(spacing: 6) {
-                Image(systemName: model.libraryFolder == nil ? "tray.and.arrow.down" : "folder.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: "tray.and.arrow.down")
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(isDropTarget ? p.accent : p.ink)
                     .accessibilityHidden(true)
-                Text(model.libraryFolder?.lastPathComponent ?? "Drop a music folder here")
+                Text("Drop a music folder here")
                     .font(.pixel(15, bold: true))
                     .lineLimit(1)
-                if let folder = model.libraryFolder {
-                    Text(folder.deletingLastPathComponent().path)
-                        .font(.system(size: 13))
-                        .foregroundStyle(p.inkSoft)
-                        .lineLimit(1).truncationMode(.middle)
-                }
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 92)
+            .frame(maxWidth: .infinity, minHeight: 110)
             .pixelFrame(fill: isDropTarget ? p.paper : p.card,
                         border: isDropTarget ? p.accent : p.line, width: 2)
             .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
             .accessibilityElement(children: .combine)
             .accessibilityHint("Drop a folder of music here")
 
-            HStack(spacing: 12) {
-                Button("Choose…") { chooseFolder() }
-                    .buttonStyle(PixelButtonStyle())
-                    .fixedSize()
-                Spacer(minLength: 8)
-                // The main "Scan and compare" button is in the Copy box; this
-                // one appears once there is a result to refresh.
-                if model.plan != nil {
-                // Stays put while scanning (canScan is false then); the live
-                // activity is in the status bar.
-                Button {
-                    UISound.cursor.play()
-                    Task { await model.scanAndPlan() }
-                } label: {
-                    Label(model.plan == nil ? "Scan" : "Rescan", systemImage: "magnifyingglass")
-                        .lineLimit(1)
-                }
-                .buttonStyle(PixelButtonStyle())
+            Button("Choose…") { chooseFolder() }
+                .buttonStyle(PixelButtonStyle(kind: .primary))
                 .fixedSize()
-                .disabled(!model.canScan || model.selectedDevice == nil)
-                .keyboardShortcut("r", modifiers: .command)
-                .help("Scan the music folder and compare it with the player — nothing is written")
-                }
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    // MARK: - Step 3: compare
+
+    private var compareCard: some View {
+        stepCard(width: 580) {
+            stepHeading("Ready to compare")
+            stepLine("See what is new in your music folder. Nothing is written until you press Sync.")
+
+            VStack(spacing: 12) {
+                PixelTextField(placeholder: "Playlist name (optional)", text: $model.playlistName,
+                               systemImage: "music.note.list")
+                    .frame(maxWidth: 300)
+                HStack(spacing: 16) { optionToggles }
+            }
+            .padding(.vertical, 4)
+
+            Button {
+                UISound.cursor.play()
+                Task { await model.scanAndPlan() }
+            } label: {
+                Label("Scan and compare", systemImage: "magnifyingglass").lineLimit(1)
+            }
+            .buttonStyle(PixelButtonStyle(kind: .primary))
+            .fixedSize()
+            .keyboardShortcut(.defaultAction)
+            .disabled(!model.canScan || model.selectedDevice == nil)
+            .help("Scan the music folder and compare it with the player — nothing is written")
+
+            if model.phase == .scanning {
+                Text(nextStepHint)
+                    .font(.system(size: 13))
+                    .foregroundStyle(p.inkSoft)
+            }
+            if case .failed(let message) = model.phase {
+                Notice(kind: .bad, text: message)
             }
         }
     }
 
-    // MARK: - 3 Copy
+    // MARK: - Step 4: review and copy
 
     private var copyBox: some View {
-        PixelBox(title: "Copy", step: 3) {
-            headlineSticker
+        PixelBox(title: "Copy") {
+            HStack(spacing: 10) {
+                headlineSticker
+                rescanButton
+            }
         } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if model.plan != nil {
-                        summary
-                    } else {
-                        idle
-                    }
+                    summary
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 6).padding(.bottom, 4)
@@ -181,12 +372,28 @@ struct SyncScreen: View {
             .scrollIndicators(.automatic)
             .frame(maxHeight: .infinity)
 
-            Rectangle().fill(p.hairline).frame(height: Pixel.hairline)
-                .accessibilityHidden(true)
+            hairline
 
             options
             action
         }
+    }
+
+    /// Refreshes the result. Stays put while scanning (canScan is false then);
+    /// the live activity is in the status bar.
+    private var rescanButton: some View {
+        Button {
+            UISound.cursor.play()
+            Task { await model.scanAndPlan() }
+        } label: {
+            Label("Rescan", systemImage: "magnifyingglass")
+                .lineLimit(1)
+        }
+        .buttonStyle(PixelButtonStyle(compact: true))
+        .fixedSize()
+        .disabled(!model.canScan || model.selectedDevice == nil)
+        .keyboardShortcut("r", modifiers: .command)
+        .help("Scan the music folder and compare it with the player — nothing is written")
     }
 
     // MARK: Headline sticker
@@ -220,37 +427,6 @@ struct SyncScreen: View {
             AsciiArt(Ascii.synced)
             DoodleView(doodle: .sparkle, size: 20)
         }
-    }
-
-    // MARK: Idle
-
-    @ViewBuilder
-    private var idle: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            checklistRow(done: model.selectedDevice != nil,
-                         text: model.selectedDevice != nil ? "Player connected" : "Connect the player")
-            checklistRow(done: model.libraryFolder != nil,
-                         text: model.libraryFolder != nil ? "Music folder chosen" : "Choose or drop a music folder")
-            checklistRow(done: false, text: "Scan to see what will be copied")
-            Text("Nothing is written until you press Sync.")
-                .font(.system(size: 13)).foregroundStyle(p.inkSoft)
-                .padding(.top, 4)
-        }
-
-        if case .failed(let message) = model.phase {
-            Notice(kind: .bad, text: message)
-        }
-    }
-
-    private func checklistRow(done: Bool, text: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: done ? "checkmark.square.fill" : "square")
-                .font(.system(size: 16))
-                .foregroundStyle(done ? p.good : p.inkSoft)
-                .accessibilityHidden(true)
-            Text(text).font(.system(size: 15, weight: done ? .regular : .semibold))
-        }
-        .accessibilityElement(children: .combine)
     }
 
     // MARK: Summary
@@ -533,23 +709,27 @@ struct SyncScreen: View {
             PixelTextField(placeholder: "Playlist name (optional)", text: $model.playlistName,
                            systemImage: "music.note.list")
                 .frame(minWidth: 180, maxWidth: 240)
-
-            // Oversized embedded art is the usual cause of the player
-            // lagging or locking up, so resizing is on by default.
-            PixelToggle("Art ≤ \(model.maxArtDimension)px", isOn: $model.resizeArtwork)
-                .fixedSize()
-                .help("Stock Innioasis firmware reads cover art from each file's tags "
-                      + "and misbehaves on large images. The originals are never modified.")
-            PixelToggle("Lyrics", isOn: $model.fetchLyrics)
-                .fixedSize()
-                .help("Fetch synced lyrics from LRCLIB and write .lrc files beside each "
-                      + "track. Sends artist, album and track names to lrclib.net.")
-            PixelToggle("Find art", isOn: $model.fetchCovers)
-                .fixedSize()
-                .help("Look up cover art on the Cover Art Archive for albums that have "
-                      + "none, and embed it. Sends artist and album names to musicbrainz.org.")
+            optionToggles
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder
+    private var optionToggles: some View {
+        // Oversized embedded art is the usual cause of the player
+        // lagging or locking up, so resizing is on by default.
+        PixelToggle("Art ≤ \(model.maxArtDimension)px", isOn: $model.resizeArtwork)
+            .fixedSize()
+            .help("Stock Innioasis firmware reads cover art from each file's tags "
+                  + "and misbehaves on large images. The originals are never modified.")
+        PixelToggle("Lyrics", isOn: $model.fetchLyrics)
+            .fixedSize()
+            .help("Fetch synced lyrics from LRCLIB and write .lrc files beside each "
+                  + "track. Sends artist, album and track names to lrclib.net.")
+        PixelToggle("Find art", isOn: $model.fetchCovers)
+            .fixedSize()
+            .help("Look up cover art on the Cover Art Archive for albums that have "
+                  + "none, and embed it. Sends artist and album names to musicbrainz.org.")
     }
 
     private var action: some View {

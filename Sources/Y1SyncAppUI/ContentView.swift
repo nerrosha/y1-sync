@@ -172,41 +172,35 @@ struct ContentView: View {
     private var statusBar: some View {
         HStack(spacing: 16) {
             playerState
-                .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             activity
                 .accessibilityElement(children: .combine)
         }
-        .padding(.horizontal, 20)
-        .frame(height: 34)
+        // Roomier than the top bar, and inset past the window's rounded corners.
+        .padding(.leading, 24)
+        .padding(.trailing, 22)
+        .padding(.vertical, 9)
+        .frame(minHeight: 44)
         .frame(maxWidth: .infinity)
         .background(p.paper)
     }
 
-    @ViewBuilder
+    /// Straight stickers only: the bar is too narrow for a tilt.
     private var playerState: some View {
-        // The sticker is the first words of the same status line, so the
-        // wording (and what VoiceOver reads) is unchanged.
         HStack(spacing: 8) {
             if let device = model.selectedDevice {
-                Sticker(text: "\(device.name) connected", tone: .lime, tilt: -3)
+                Sticker(text: "\(device.name) connected", tone: .lime, tilt: 0)
                 Text("· \(device.details)")
-            } else if let split = Wording.noPlayer.range(of: " — ") {
-                Sticker(text: String(Wording.noPlayer[..<split.lowerBound]), tone: .ink, tilt: 3)
-                Text("— " + Wording.noPlayer[split.upperBound...])
+                    .font(.pixel(13))
+                    .foregroundStyle(p.ink)
+                    .lineLimit(1)
             } else {
-                Image(systemName: "exclamationmark.square.fill")
-                    .foregroundStyle(p.warn)
-                    .accessibilityHidden(true)
-                Text(Wording.noPlayer)
+                Sticker(text: Wording.notConnected, tone: .ink, tilt: 0)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.selectedDevice.map { "\($0.name) connected · \($0.details)" }
-                            ?? Wording.noPlayer)
-        .font(.pixel(13))
-        .foregroundStyle(p.ink)
-        .lineLimit(1)
+                            ?? Wording.notConnected)
         .layoutPriority(1)
     }
 

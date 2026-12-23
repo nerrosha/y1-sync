@@ -189,12 +189,19 @@ struct EmptyState: View {
     let title: String
     let message: String
     var art: String?
+    /// Show the click-wheel player drawing (with its caption and doodles)
+    /// instead of `art` and `doodles`.
+    var player = false
     var doodles: [Doodle] = []
     @Environment(\.palette) private var p
 
     var body: some View {
         VStack(spacing: 10) {
-            if art != nil || !doodles.isEmpty {
+            if player {
+                // The player drawing brings its own cord and sparkle.
+                PlayerIllustration(caption: true, flanked: true)
+                    .padding(.bottom, 6)
+            } else if art != nil || !doodles.isEmpty {
                 HStack(alignment: .center, spacing: 14) {
                     if let first = doodles.first { DoodleView(doodle: first, size: 26) }
                     if let art { AsciiArt(art) }

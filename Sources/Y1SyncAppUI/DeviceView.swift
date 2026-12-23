@@ -88,9 +88,9 @@ struct DeviceView: View {
                     .padding(.bottom, 4)
                 }
             } else if device == nil {
-                EmptyState(title: "No player",
-                           message: Wording.noPlayer + ". It shows up here by itself.",
-                           art: Ascii.plugIn, doodles: [.cordLoop, .sparkle])
+                EmptyState(title: Wording.connectHeading,
+                           message: Wording.connectPlayer,
+                           player: true)
             } else if model.isBusy {
                 EmptyState(title: "Reading the player…",
                            message: "Reading every file's tags takes a minute on a full card. "
@@ -202,11 +202,13 @@ struct DeviceView: View {
             if model.hasScanned {
                 Tag(text: countLabel(model.tracks.count, "track"))
             }
-            Text(device?.displayLabel ?? "No player")
-                .font(.system(size: 13))
-                .foregroundStyle(p.inkSoft)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let device {
+                Text(device.displayLabel)
+                    .font(.system(size: 13))
+                    .foregroundStyle(p.inkSoft)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             Spacer()
             Button {
                 guard let device else { return }

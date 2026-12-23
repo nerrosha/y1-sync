@@ -67,18 +67,8 @@ struct Sticker: View {
 
 /// The ASCII pictures, verbatim (raw strings so backslashes survive).
 enum Ascii {
-    /// Sync tab, no player.
-    static let plugIn = #"""
-       .------------------.
-       |  .------------.  |
-       |  |  >  Y1   # |  |
-       |  '------------'  |
-       |     .-''''-.     |
-       |    /  ()    \    |
-       |     '-....-'     |
-       '------------------'
-    ~ plug in your Y1 ~  + . +
-    """#
+    /// Caption under the player drawing while no player is connected.
+    static let plugInCaption = "~ plug in your Y1 ~  + . +"
 
     /// Results tab, nothing synced yet.
     static let nothingSynced = #"""
@@ -195,6 +185,82 @@ struct DoodleShape: Shape {
             path.move(to: pt(0.62, 0.16))
             path.addLine(to: pt(0.88, 0.24))
             path.addLine(to: pt(0.80, 0.50))
+        }
+        return path
+    }
+}
+
+// MARK: - Player
+
+/// A click-wheel music player drawn in the doodle line style: portrait body,
+/// a screen with a play mark and two track lines, and a click wheel with a
+/// centre button. Symmetric left to right. Decoration only.
+struct PlayerIllustration: View {
+    /// Adds the "plug in your Y1" line under the drawing.
+    var caption: Bool = false
+    /// Adds the cord and sparkle doodles either side of the player.
+    var flanked: Bool = false
+    @Environment(\.palette) private var p
+
+    /// Design size in points; the shape is drawn on a 56 × 88 grid.
+    static let size = CGSize(width: 56, height: 88)
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 16) {
+                if flanked { DoodleView(doodle: .cordLoop, size: 28).offset(y: 10) }
+                PlayerShape()
+                    .stroke(p.inkSoft, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                    .frame(width: Self.size.width, height: Self.size.height)
+                if flanked { DoodleView(doodle: .sparkle, size: 20).offset(y: -14) }
+            }
+            if caption {
+                Text(verbatim: Ascii.plugInCaption)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(p.inkSoft)
+                    .fixedSize()
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Paths on a 56 × 88 grid, scaled to the frame.
+struct PlayerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 56, sy = rect.height / 88
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: rect.minX + x * sx, y: rect.minY + y * sy, width: w * sx, height: h * sy)
+        }
+        var path = Path()
+
+        // Body (inset so the stroke stays inside the frame).
+        path.addRoundedRect(in: box(1, 1, 54, 86), cornerSize: CGSize(width: 11 * sx, height: 11 * sy),
+                            style: .continuous)
+        // Screen.
+        path.addRoundedRect(in: box(8, 8, 40, 30), cornerSize: CGSize(width: 4 * sx, height: 4 * sy),
+                            style: .continuous)
+        // Play mark and two short track lines.
+        path.move(to: pt(14, 15.5))
+        path.addLine(to: pt(14, 22.5))
+        path.addLine(to: pt(19.5, 19))
+        path.closeSubpath()
+        path.move(to: pt(24, 16.5)); path.addLine(to: pt(41, 16.5))
+        path.move(to: pt(24, 21.5)); path.addLine(to: pt(35, 21.5))
+        // Progress bar with a small knob.
+        path.move(to: pt(14, 31)); path.addLine(to: pt(42, 31))
+        path.addEllipse(in: box(22, 29.25, 3.5, 3.5))
+
+        // Click wheel and its centre button.
+        let c = pt(28, 63)
+        path.addEllipse(in: CGRect(x: c.x - 16 * sx, y: c.y - 16 * sy, width: 32 * sx, height: 32 * sy))
+        path.addEllipse(in: CGRect(x: c.x - 5.5 * sx, y: c.y - 5.5 * sy, width: 11 * sx, height: 11 * sy))
+        // Four tiny ticks on the wheel, top/bottom/left/right.
+        for (a, b) in [(pt(26.5, 51.5), pt(29.5, 51.5)), (pt(26.5, 74.5), pt(29.5, 74.5)),
+                       (pt(16.5, 61.5), pt(16.5, 64.5)), (pt(39.5, 61.5), pt(39.5, 64.5))] {
+            path.move(to: a)
+            path.addLine(to: b)
         }
         return path
     }

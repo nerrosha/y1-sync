@@ -61,7 +61,7 @@ struct Palette: Sendable, Equatable {
 enum StickerTone: Sendable {
     /// Player connected, synced, "N improved".
     case lime
-    /// No player.
+    /// Not connected.
     case ink
     /// Plan ready.
     case sky

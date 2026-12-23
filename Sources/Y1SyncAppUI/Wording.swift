@@ -8,8 +8,12 @@ func countLabel(_ n: Int, _ singular: String, plural: String? = nil) -> String {
 }
 
 enum Wording {
-    /// The one sentence used wherever no player is mounted.
-    static let noPlayer = "No player — turn on USB storage on the Y1"
+    /// Heading wherever no player is mounted (said once per screen).
+    static let connectHeading = "Connect your player"
+    /// The line under that heading.
+    static let connectPlayer = "Turn on USB storage on the Y1. It shows up here by itself."
+    /// The status bar while no player is mounted.
+    static let notConnected = "Not connected"
 }
 
 extension Device {
