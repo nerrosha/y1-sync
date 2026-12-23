@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Y1 Sync: safe music sync for the Innioasis Y1 on macOS</title>
+<meta name="description" content="Y1 Sync is a native macOS app that syncs your music library to an Innioasis Y1 player, shows every change before it writes, and keeps clean-ups undoable.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="images/icon-light.png">
+<style>
+  :root {
+    --sky: #7CC6F2;
+    --sky-deep: #2F8FD0;
+    --bg: #F4F1E8;
+    --dot: rgba(40, 40, 40, 0.10);
+    --card: #FFFFFF;
+    --card-2: #FBFAF6;
+    --ink: #1B1B1B;
+    --muted: #55534C;
+    --line: #E3DFD2;
+    --shadow: 0 18px 40px rgba(40, 50, 60, 0.14);
+    --btn-ink: #10293A;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151B;
+      --dot: rgba(255, 255, 255, 0.07);
+      --card: #1B1F27;
+      --card-2: #171B22;
+      --ink: #F1F1EE;
+      --muted: #B4B7BE;
+      --line: #2B303A;
+      --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      --sky-deep: #7CC6F2;
+    }
+  }
+  * { box-sizing: border-box; }
+  picture { display: block; }
+  .brand picture { display: inline-block; }
+  figure { margin-left: auto; margin-right: auto; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px);
+    background-size: 22px 22px;
+    color: var(--ink);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--sky-deep); }
+  .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+
+  header.top { padding: 18px 0; }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--ink); text-decoration: none; }
+  .brand img { width: 34px; height: 34px; }
+  nav { display: flex; gap: 18px; align-items: center; }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+  nav a:hover { color: var(--ink); }
+
+  .hero { padding: 48px 0 24px; text-align: center; }
+  .hero > picture img { width: 168px; height: 168px; filter: drop-shadow(0 14px 24px rgba(40, 90, 130, 0.25)); }
+  h1 { font-size: clamp(40px, 7vw, 68px); line-height: 1.05; margin: 18px 0 12px; letter-spacing: -0.02em; }
+  .lead { font-size: clamp(18px, 2.4vw, 22px); color: var(--muted); max-width: 680px; margin: 0 auto; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; }
+  .chips li { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 14px; font-weight: 600; }
+  .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 26px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 14px; font-weight: 650; text-decoration: none; border: 1.5px solid var(--ink); }
+  .btn.primary { background: var(--sky); color: var(--btn-ink); }
+  .btn.secondary { background: var(--card); color: var(--ink); }
+  .btn svg { width: 18px; height: 18px; }
+
+  .shot { margin: 44px auto 0; max-width: 1040px; }
+  .shot img, .card img.screen { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--line); box-shadow: var(--shadow); }
+
+  section { padding: 64px 0 0; }
+  h2 { font-size: clamp(28px, 4vw, 38px); margin: 0 0 10px; letter-spacing: -0.015em; }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 18px; }
+  .card h3 { margin: 16px 4px 4px; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+  .card p { margin: 0 4px 4px; color: var(--muted); }
+  .tag { display: inline-block; background: var(--sky); color: #10293A; border-radius: 8px; padding: 1px 9px; font-size: 14px; font-weight: 700; }
+
+  .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .feature { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 22px; }
+  .feature .ico { width: 42px; height: 42px; border-radius: 12px; background: var(--sky); display: grid; place-items: center; margin-bottom: 14px; }
+  .feature .ico svg { width: 22px; height: 22px; stroke: #10293A; }
+  .feature h3 { margin: 0 0 6px; font-size: 18px; }
+  .feature p { margin: 0; color: var(--muted); }
+
+  .install { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .install .card { min-width: 0; }
+  .grid > *, .features > * { min-width: 0; }
+  .install .card { padding: 24px; }
+  .install h3 { margin: 0 0 8px; font-size: 20px; }
+  .install p { color: var(--muted); margin: 0 0 12px; }
+  pre { background: var(--card-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; overflow-x: auto; margin: 0; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .note { margin-top: 18px; padding: 14px 18px; border-radius: 14px; border: 1px dashed var(--line); background: var(--card); color: var(--muted); }
+
+  footer { margin-top: 72px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 820px) {
+    pre { white-space: pre-wrap; overflow-wrap: break-word; }
+    .grid, .features, .install { grid-template-columns: 1fr; }
+    nav a.hide-sm { display: none; }
+    .hero { padding-top: 28px; }
+    .hero > picture img { width: 132px; height: 132px; }
+    section { padding-top: 48px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/icon-dark.png">
+        <img src="images/icon-light.png" alt="">
+      </picture>
+      <span>Y1 Sync</span>
+    </a>
+    <nav aria-label="Page">
+      <a class="hide-sm" href="#tabs">Tabs</a>
+      <a class="hide-sm" href="#safety">Safety</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/nerrosha/y1-sync">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="images/icon-dark.png">
+      <img src="images/icon-light.png" width="168" height="168" alt="Groove Puff, the Y1 Sync icon: a cloud with eyes and a music note on a sky-blue tile">
+    </picture>
+    <h1>Y1 Sync</h1>
+    <p class="lead">Keep your music library on an Innioasis Y1 in order, from your Mac. It copies only what is missing, shows every change before it writes, and clean-ups can be undone.</p>
+    <ul class="chips">
+      <li>macOS 14 or newer</li>
+      <li>Apple silicon and Intel</li>
+      <li>Innioasis Y1</li>
+      <li>Free and open source (MIT)</li>
+    </ul>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/nerrosha/y1-sync/releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Download for macOS
+      </a>
+      <a class="btn secondary" href="https://github.com/nerrosha/y1-sync">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        Source on GitHub
+      </a>
+    </div>
+    <figure class="shot" style="margin-left:auto;margin-right:auto">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/sync-dark.png">
+        <img src="images/sync-light.png" width="2080" height="1400" alt="The Sync tab reviewing a plan: 3 tracks to copy, listed by album, before anything is written">
+      </picture>
+    </figure>
+  </div>
+
+  <section id="tabs">
+    <div class="wrap">
+      <h2>Four tabs, one job each</h2>
+      <p class="sub">A sidebar keeps the app calm: sync your library, see what you listen to, fix what is already on the player, and set your defaults.</p>
+      <div class="grid">
+        <article class="card">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/sync-dark.png">
+            <img class="screen" src="images/sync-light.png" width="2080" height="1400" loading="lazy" alt="Sync tab">
+          </picture>
+          <h3><span class="tag">Sync</span></h3>
+          <p>Pick the player and your music folder, review the plan album by album, then copy. Only missing tracks are copied, and nothing on the player is deleted.</p>
+        </article>
+        <article class="card">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/listening-dark.png">
+            <img class="screen" src="images/listening-light.png" width="2080" height="1400" loading="lazy" alt="Listening tab">
+          </picture>
+          <h3><span class="tag">Listening</span></h3>
+          <p>What you actually play, from the player's own log. Free up space by removing the least listened albums, with Undo.</p>
+        </article>
+        <article class="card">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/player-dark.png">
+            <img class="screen" src="images/player-light.png" width="2080" height="1400" loading="lazy" alt="Player tab">
+          </picture>
+          <h3><span class="tag">Player</span></h3>
+          <p>Tidy names into one layout, merge artists spelled twice, find broken files, and clean up duplicates. Groups that need a decision are marked "check first".</p>
+        </article>
+        <article class="card">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/settings-dark.png">
+            <img class="screen" src="images/settings-light.png" width="2080" height="1400" loading="lazy" alt="Settings tab">
+          </picture>
+          <h3><span class="tag">Settings</span></h3>
+          <p>Sync defaults such as the music folder, albums, cover size and lyrics, player options, and Check for updates.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="safety">
+    <div class="wrap">
+      <h2>Careful with your music</h2>
+      <p class="sub">Your library on the Mac is never modified. On the player, changes are shown first and removals can be undone.</p>
+      <div class="features">
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></div>
+          <h3>Preview before writing</h3>
+          <p>The plan lists every track to copy or replace, with sizes and reasons, before anything is written to the card.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <h3>Copies are checked</h3>
+          <p>Each copied file is checked on the card before it is put in place. A failed or interrupted copy never replaces a good file.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></div>
+          <h3>Undo for clean-ups</h3>
+          <p>Removed or replaced files go to a hidden undo folder on the player first, and Undo puts them back.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+          <h3>Audio stays untouched</h3>
+          <p>Audio is never converted or re-encoded. Only tags and cover art are rewritten, and the audio bytes stay identical.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></div>
+          <h3>Updates you control</h3>
+          <p>Check for updates in Settings. An update is downloaded only when you choose, and its SHA-256 is checked against the release's SHA256SUMS.txt.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg></div>
+          <h3>Command line too</h3>
+          <p>The <code>y1sync</code> tool does the same jobs from Terminal, and tidy and dupes are a dry run unless you add <code>--apply</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <h2>Install</h2>
+      <p class="sub">Y1 Sync runs on macOS 14 or newer. Turn on USB storage on the player itself, otherwise it does not show up on the Mac.</p>
+      <div class="install">
+        <div class="card">
+          <h3>Download</h3>
+          <p>Get <code>Y1-Sync-&lt;version&gt;-macOS.zip</code> from <a href="https://github.com/nerrosha/y1-sync/releases">Releases</a>, unzip it and drag Y1 Sync to Applications. The app is not notarized, so the first time, right-click it and choose Open.</p>
+          <pre><code>xattr -dr com.apple.quarantine<wbr> "/Applications/Y1 Sync.app"</code></pre>
+        </div>
+        <div class="card">
+          <h3>Build from source</h3>
+          <p>Needs Xcode or the Swift 6 toolchain.</p>
+          <pre><code>git clone https://github.com/<wbr>nerrosha/y1-sync.git
+cd y1-sync
+git checkout feat/<wbr>groove-puff-redesign
+./build-app.sh
+open "build/Y1 Sync.app"</code></pre>
+        </div>
+      </div>
+      <p class="note">The latest published release is <a href="https://github.com/nerrosha/y1-sync/releases/tag/v1.0.0">v1.0.0</a>, which has the earlier layout. The redesign shown on this page is on the <a href="https://github.com/nerrosha/y1-sync/tree/feat/groove-puff-redesign">feat/groove-puff-redesign</a> branch and is not released yet. A <a href="https://github.com/nerrosha/y1-sync/releases/tag/windows-beta-1">Windows beta</a> exists, but it is untested on a real PC or player.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Y1 Sync is free and stays free. <a href="https://ko-fi.com/nerrosha">Support it on Ko-fi</a>.</span>
+    <span><a href="https://github.com/nerrosha/y1-sync">GitHub</a> and <a href="https://github.com/nerrosha/y1-sync/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+</body>
+</html>
