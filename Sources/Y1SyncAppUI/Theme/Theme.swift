@@ -32,6 +32,11 @@ struct Palette: Sendable, Equatable {
     var dot: Color
     /// Soft drop shadow under cards.
     var shadow: Color
+    /// The sidebar: a calm solid shade beside the dotted paper.
+    var sidebar: Color
+    /// Selected sidebar row (cloud-blue tint) and its icon colour.
+    var selection: Color
+    var selectionIcon: Color
 
     static let day = Palette(
         paper: Color(hex: 0xF3EFE6), card: .white, ink: Color(hex: 0x1A1A1A),
@@ -41,7 +46,10 @@ struct Palette: Sendable, Equatable {
         isNight: false,
         hairline: Color(hex: 0x1A1A1A, opacity: 0.14),
         dot: Color(hex: 0x1A1A1A, opacity: 0.12),
-        shadow: Color(hex: 0x1A1A1A, opacity: 0.06))
+        shadow: Color(hex: 0x1A1A1A, opacity: 0.06),
+        sidebar: Color(hex: 0xEAE5DA),
+        selection: Color(hex: 0x7CC6F2, opacity: 0.38),
+        selectionIcon: Color(hex: 0x1F6596))
 
     static let night = Palette(
         paper: Color(hex: 0x16151A), card: Color(hex: 0x211F26), ink: Color(hex: 0xECE8DE),
@@ -51,7 +59,10 @@ struct Palette: Sendable, Equatable {
         isNight: true,
         hairline: Color(hex: 0xECE8DE, opacity: 0.14),
         dot: Color(hex: 0xECE8DE, opacity: 0.10),
-        shadow: Color.black.opacity(0.35))
+        shadow: Color.black.opacity(0.35),
+        sidebar: Color(hex: 0x0F0E12),
+        selection: Color(hex: 0x7CC6F2, opacity: 0.20),
+        selectionIcon: Color(hex: 0x7CC6F2))
 }
 
 // MARK: - Sticker tones
@@ -87,9 +98,14 @@ enum StickerTone: Sendable {
 
     static let edge = Color.white
     static let outline = Color(hex: 0x1A1A1A)
-    /// Primary action fill (acid lime) and its text.
-    static let action = Color(hex: 0xD5FF65)
-    static let onAction = Color(hex: 0x1A1A1A)
+    /// Primary action fill (the icon's cloud sky blue) and its dark ink text,
+    /// the same in day and night. Lime stays for status stickers only.
+    static let action = Color(hex: 0x7CC6F2)
+    static let actionHover = Color(hex: 0x92D2F6)
+    static let actionPressed = Color(hex: 0x66B6E6)
+    /// Edge and lip under the primary button.
+    static let actionEdge = Color(hex: 0x2F7FB4)
+    static let onAction = Color(hex: 0x11161D)
 }
 
 extension Color {

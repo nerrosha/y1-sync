@@ -1,13 +1,14 @@
 import SwiftUI
 import Y1SyncCore
 
-/// The window shell: dotted paper, a top bar (title, tabs, appearance, sound),
-/// whichever screen is selected, and a bottom status bar with the player
+/// The window shell: a fixed sidebar (brand, the four screens, and the
+/// support / appearance / sound toggles) beside the dotted paper, which holds
+/// whichever screen is selected and a bottom status bar with the player
 /// state and the live activity of both models.
 struct ContentView: View {
-    @State private var model = AppModel()
-    @State private var deviceModel = DeviceModel()
-    @State private var tab: Tab = .sync
+    @State private var model: AppModel
+    @State private var deviceModel: DeviceModel
+    @State private var tab: Tab
     @State private var showAlbumPicker = false
     @State private var soundsOn = AppSettings.soundsEnabled
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .auto
@@ -16,23 +17,39 @@ struct ContentView: View {
 
     enum Tab: Hashable { case sync, results, device, duplicates }
 
+    init(model: AppModel = AppModel(), deviceModel: DeviceModel = DeviceModel(), tab: Tab = .sync) {
+        _model = State(initialValue: model)
+        _deviceModel = State(initialValue: deviceModel)
+        _tab = State(initialValue: tab)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            rule
-            screen
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            rule
-            statusBar
+        HStack(spacing: 0) {
+            Sidebar(tab: $tab, items: sidebarItems, appearance: $appearance, soundsOn: $soundsOn)
+                .frame(width: Sidebar.width)
+            Rectangle().fill(p.hairline).frame(width: Pixel.hairline)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                screen
+                    .padding(.horizontal, 24)
+                    // Clear the hidden title bar: the window can still be
+                    // dragged from the strip above the screen.
+                    .padding(.top, 40)
+                    .padding(.bottom, 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                rule
+                statusBar
+            }
+            // Only the paper shows dots; the sidebar, cards, lists and the
+            // status bar stay solid.
+            .background(DotGrid().ignoresSafeArea())
         }
-        // Start at the very top of the window, beside the traffic lights,
+        // Start at the very top of the window, under the traffic lights,
         // instead of below the (hidden) title bar's safe area.
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(p.ink)
-        // Only the paper shows dots; cards, lists and the bars stay solid.
-        .background(DotGrid().ignoresSafeArea())
-        .frame(minWidth: 900, minHeight: 680)
+        .frame(minWidth: 1040, minHeight: 700)
         .onAppear {
             model.refreshDevices()
             // Notice the player being plugged in or out without Refresh.
@@ -72,98 +89,14 @@ struct ContentView: View {
             .accessibilityHidden(true)
     }
 
-    // MARK: - Top bar
-
-    private var topBar: some View {
-        HStack(spacing: 18) {
-            HStack(spacing: 8) {
-                MascotMark(size: 20)
-                Text("Y1 SYNC")
-                    .font(.pixel(22, bold: true))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityAddTraits(.isHeader)
-            }
-
-            PixelTabBar(tabs: tabs, selection: $tab)
-                .fixedSize()
-
-            Spacer(minLength: 0)
-
-            supportButton
-
-            Button {
-                appearance = appearance.next
-                UISound.cursor.play()
-            } label: {
-                Text(appearance.title).lineLimit(1)
-            }
-            .buttonStyle(PixelButtonStyle(compact: true))
-            .fixedSize()
-            .help("Appearance: \(appearance.title) — click to switch")
-            .accessibilityLabel("Appearance: \(appearance.title)")
-
-            Button {
-                soundsOn.toggle()
-                AppSettings.soundsEnabled = soundsOn
-                if soundsOn { UISound.confirm.play() }
-            } label: {
-                Image(systemName: soundsOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .frame(width: 18)
-            }
-            .buttonStyle(PixelButtonStyle(compact: true))
-            .fixedSize()
-            .help(soundsOn ? "Turn interface sounds off" : "Turn interface sounds on")
-            .accessibilityLabel(soundsOn ? "Sounds on" : "Sounds off")
-        }
-        // The title bar is hidden and the content runs under it: leave room
-        // for the traffic lights and keep this row (29pt tabs) on the same
-        // line as them — their centre is ~14pt from the top of the window.
-        .padding(.leading, 78)
-        .padding(.trailing, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .frame(height: 40, alignment: .top)
-        .frame(maxWidth: .infinity)
-        .background(p.paper)
-    }
-
-    /// "Support the author": a heart that opens the donation page(s) in the browser.
-    @ViewBuilder
-    private var supportButton: some View {
-        if Support.links.count == 1, let link = Support.links.first {
-            Button {
-                NSWorkspace.shared.open(link.url)
-            } label: {
-                Image(systemName: "heart.fill").frame(width: 18)
-            }
-            .buttonStyle(PixelButtonStyle(compact: true))
-            .fixedSize()
-            .help("Support the author (\(link.title))")
-            .accessibilityLabel("Support the author")
-        } else if Support.links.count > 1 {
-            Menu {
-                ForEach(Support.links, id: \.title) { link in
-                    Button(link.title) { NSWorkspace.shared.open(link.url) }
-                }
-            } label: {
-                Image(systemName: "heart.fill").frame(width: 18)
-            }
-            .menuStyle(.button).buttonStyle(PixelButtonStyle(compact: true))
-            .fixedSize()
-            .help("Support the author")
-            .accessibilityLabel("Support the author")
-        }
-    }
-
-    private var tabs: [PixelTab<Tab>] {
+    private var sidebarItems: [Sidebar.Item] {
         [
-            PixelTab(id: .sync, title: "Sync"),
-            PixelTab(id: .results, title: "Results",
-                     badge: model.lastChanges.isEmpty ? nil : model.lastChanges.count),
-            PixelTab(id: .device, title: "Device"),
-            PixelTab(id: .duplicates, title: "Dupes",
-                     badge: deviceModel.duplicates.isEmpty ? nil : deviceModel.duplicates.count),
+            Sidebar.Item(tab: .sync, title: "Sync", symbol: "arrow.triangle.2.circlepath"),
+            Sidebar.Item(tab: .results, title: "Results", symbol: "checklist",
+                         badge: model.lastChanges.isEmpty ? nil : model.lastChanges.count),
+            Sidebar.Item(tab: .device, title: "Device", symbol: "ipod"),
+            Sidebar.Item(tab: .duplicates, title: "Dupes", symbol: "square.on.square",
+                         badge: deviceModel.duplicates.isEmpty ? nil : deviceModel.duplicates.count),
         ]
     }
 
@@ -176,7 +109,7 @@ struct ContentView: View {
             activity
                 .accessibilityElement(children: .combine)
         }
-        // Roomier than the top bar, and inset past the window's rounded corners.
+        // Inset past the window's rounded bottom-right corner.
         .padding(.leading, 24)
         .padding(.trailing, 22)
         .padding(.vertical, 9)
@@ -254,7 +187,7 @@ struct ContentView: View {
                 EmptyState(title: "Nothing synced yet",
                            message: "Run a sync and every copied file shows up here — "
                                + "play it straight off the player to check its cover and lyrics.",
-                           art: Ascii.nothingSynced, doodles: [.quarterNote, .sparkle])
+                           drawing: true, doodles: [.quarterNote, .sparkle])
             }
         case .device:
             DeviceView(model: deviceModel, device: model.selectedDevice)

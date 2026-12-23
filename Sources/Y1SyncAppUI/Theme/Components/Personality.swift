@@ -70,25 +70,6 @@ enum Ascii {
     /// Caption under the player drawing while no player is connected.
     static let plugInCaption = "~ plug in your Y1 ~  + . +"
 
-    /// Results tab, nothing synced yet.
-    static let nothingSynced = #"""
-     _______________
-    |  ___________  |
-    | |  (o) (o)  | |
-    | |___________| |
-    |_______________|
-     nothing synced yet
-    """#
-
-    /// The same little screen without its caption, for other empty states.
-    static let screen = #"""
-     _______________
-    |  ___________  |
-    | |  (o) (o)  | |
-    | |___________| |
-    |_______________|
-    """#
-
     /// After a finished sync.
     static let synced = #"""
     ▁▃▅▂▆▄▂▅▃▁▂▄▆▃▅▂▁
@@ -269,34 +250,48 @@ struct PlayerShape: Shape {
 // MARK: - Mascot
 
 /// The app-icon mascot (Groove Puff) drawn from the same vector geometry as
-/// assets/icon/AppIcon.svg, for the 20 pt mark beside the title.
+/// assets/icon/AppIcon.svg. Day is the light icon (sky squircle, black
+/// cloud); night is the dark icon (charcoal squircle, sky cloud). Eyes and
+/// note are white in both, as in the Dock.
 struct MascotMark: View {
     var size: CGFloat = 20
+    @Environment(\.palette) private var p
+
+    static let sky = Color(hex: 0x7CC6F2)
+    static let cloudInk = Color(hex: 0x141414)
+    static let charcoal = Color(hex: 0x12151B)
 
     var body: some View {
+        let night = p.isNight
         Canvas { context, canvas in
             context.scaleBy(x: canvas.width / 256, y: canvas.height / 256)
-            context.fill(Path(roundedRect: CGRect(x: 8, y: 8, width: 240, height: 240),
-                              cornerRadius: 54, style: .continuous),
-                         with: .color(Color(hex: 0x7CC6F2)))
-            context.fill(Self.cloud, with: .color(Color(hex: 0x141414)))
+            let squircle = Path(roundedRect: CGRect(x: 8, y: 8, width: 240, height: 240),
+                                cornerRadius: 54, style: .continuous)
+            context.fill(squircle, with: .color(night ? Self.charcoal : Self.sky))
+            if night {
+                // A faint rim so the dark squircle still reads on a dark sidebar.
+                context.stroke(squircle, with: .color(.white.opacity(0.16)), lineWidth: 256 / canvas.width)
+            }
+            context.fill(Self.cloud, with: .color(night ? Self.sky : Self.cloudInk))
 
+            // Eyes: centred on the cloud, a slight friendly slant.
             var eyes = context
-            eyes.translateBy(x: 128, y: 132)
-            eyes.rotate(by: .degrees(-14))
-            eyes.translateBy(x: -128, y: -132)
-            for cx in [104.0, 152.0] {
-                eyes.fill(Path(ellipseIn: CGRect(x: cx - 13, y: 110, width: 26, height: 44)), with: .color(.white))
+            eyes.translateBy(x: 134, y: 136)
+            eyes.rotate(by: .degrees(-6))
+            eyes.translateBy(x: -134, y: -136)
+            for cx in [111.0, 157.0] {
+                eyes.fill(Path(ellipseIn: CGRect(x: cx - 12.5, y: 115, width: 25, height: 42)), with: .color(.white))
             }
 
+            // The note floats above the cloud, so it never sits half on it.
             var stem = Path()
-            stem.move(to: CGPoint(x: 176, y: 96))
-            stem.addLine(to: CGPoint(x: 176, y: 62))
-            stem.addLine(to: CGPoint(x: 200, y: 56))
-            stem.addLine(to: CGPoint(x: 200, y: 90))
+            stem.move(to: CGPoint(x: 188, y: 60))
+            stem.addLine(to: CGPoint(x: 188, y: 32))
+            stem.addLine(to: CGPoint(x: 210, y: 26))
+            stem.addLine(to: CGPoint(x: 210, y: 54))
             context.stroke(stem, with: .color(.white),
                            style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-            for (cx, cy) in [(170.0, 98.0), (194.0, 92.0)] {
+            for (cx, cy) in [(182.0, 62.0), (204.0, 56.0)] {
                 var head = context
                 head.translateBy(x: cx, y: cy)
                 head.rotate(by: .degrees(-20))

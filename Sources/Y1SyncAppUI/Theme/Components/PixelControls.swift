@@ -1,10 +1,12 @@
 import SwiftUI
+import AppKit
 
 // MARK: - Buttons
 
-/// Rounded button. `.primary` is the single acid-lime action on a screen;
-/// everything else is `.normal`. A thin lip sits under the face; pressing
-/// drops the face onto it.
+/// Rounded button. `.primary` is the single cloud-blue action on a screen;
+/// everything else is `.normal`. A thin lip sits under the face; hovering
+/// lifts the tone a little, pressing drops the face onto the lip, keyboard
+/// focus draws a ring, and a disabled button goes flat and quiet.
 struct PixelButtonStyle: ButtonStyle {
     enum Kind { case primary, normal }
     var kind: Kind = .normal
@@ -20,28 +22,72 @@ struct PixelButtonStyle: ButtonStyle {
         let compact: Bool
         @Environment(\.palette) private var p
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+        @State private var hovering = false
 
         var body: some View {
             let pressed = configuration.isPressed && isEnabled
+            let hover = hovering && isEnabled && !pressed
             let primary = kind == .primary
-            let lip: CGFloat = 2
-            let shape = RoundedRectangle(cornerRadius: compact ? 8 : Pixel.controlRadius, style: .continuous)
-            let edge = primary ? StickerTone.outline.opacity(0.85) : p.hairline
+            let lip: CGFloat = isEnabled ? 2 : 0
+            let radius = compact ? 8 : Pixel.controlRadius
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             configuration.label
                 .font(.pixel(compact ? 13 : 15, bold: primary))
-                .foregroundStyle(primary ? StickerTone.onAction : p.ink)
+                .foregroundStyle(textColor(primary))
                 .padding(.horizontal, compact ? 10 : 16)
                 .padding(.vertical, compact ? 4 : 7)
-                .background(shape.fill(primary ? StickerTone.action : p.card))
-                .overlay(shape.strokeBorder(edge, lineWidth: Pixel.hairline))
+                .background(shape.fill(fill(primary, pressed: pressed, hover: hover)))
+                .overlay(shape.strokeBorder(edge(primary), lineWidth: Pixel.hairline))
                 .offset(y: pressed ? lip : 0)
-                .background(shape.fill(primary ? StickerTone.outline.opacity(0.85) : p.line)
+                .background(shape.fill(primary ? StickerTone.actionEdge : p.line)
                     .offset(y: lip)
+                    .opacity(isEnabled ? 1 : 0)
                     .accessibilityHidden(true))
                 .padding(.bottom, lip)
-                .opacity(isEnabled ? 1 : 0.4)
+                .overlay(
+                    // Keyboard focus (Full Keyboard Access / Tab): a clear ring.
+                    RoundedRectangle(cornerRadius: radius + 3, style: .continuous)
+                        .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2.5)
+                        .padding(-3)
+                        .opacity(isFocused && isEnabled ? 1 : 0)
+                        .accessibilityHidden(true))
                 .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hover)
         }
+
+        private func fill(_ primary: Bool, pressed: Bool, hover: Bool) -> Color {
+            guard isEnabled else { return primary ? p.line.opacity(p.isNight ? 0.7 : 0.6) : p.card.opacity(0.6) }
+            if primary {
+                return pressed ? StickerTone.actionPressed : hover ? StickerTone.actionHover : StickerTone.action
+            }
+            if pressed { return p.line.opacity(0.6) }
+            return hover ? p.ink.opacity(p.isNight ? 0.10 : 0.05).blended(over: p.card) : p.card
+        }
+
+        private func edge(_ primary: Bool) -> Color {
+            guard isEnabled else { return p.hairline.opacity(0.7) }
+            return primary ? StickerTone.actionEdge : p.hairline
+        }
+
+        private func textColor(_ primary: Bool) -> Color {
+            guard isEnabled else { return p.inkSoft.opacity(0.75) }
+            return primary ? StickerTone.onAction : p.ink
+        }
+    }
+}
+
+private extension Color {
+    /// This (translucent) colour laid over an opaque one.
+    func blended(over base: Color) -> Color {
+        let top = NSColor(self).usingColorSpace(.sRGB) ?? .black
+        let bottom = NSColor(base).usingColorSpace(.sRGB) ?? .white
+        let a = top.alphaComponent
+        func mix(_ t: CGFloat, _ b: CGFloat) -> Double { Double(t * a + b * (1 - a)) }
+        return Color(.sRGB, red: mix(top.redComponent, bottom.redComponent),
+                     green: mix(top.greenComponent, bottom.greenComponent),
+                     blue: mix(top.blueComponent, bottom.blueComponent))
     }
 }
 

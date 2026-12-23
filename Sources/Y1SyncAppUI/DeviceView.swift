@@ -99,7 +99,7 @@ struct DeviceView: View {
                 EmptyState(title: "Nothing scanned yet",
                            message: "Reads what is already on it — nothing is changed until you "
                                + "confirm. Then tidy names, clear junk, add lyrics and covers.",
-                           art: Ascii.screen, doodles: [.clickWheel, .handArrow])
+                           drawing: true, doodles: [.clickWheel, .handArrow])
             }
 
             Spacer(minLength: 0)

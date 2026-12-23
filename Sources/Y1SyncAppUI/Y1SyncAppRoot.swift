@@ -17,10 +17,11 @@ public struct Y1SyncAppRoot: App {
         WindowGroup("Y1 Sync") {
             RootView()
         }
-        // Flat paper runs edge to edge; the title lives in the app's own top bar.
+        // No title bar: the sidebar runs to the top under the traffic lights
+        // and carries the name, so there is no second toolbar.
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 1040, height: 780)
+        .defaultSize(width: 1180, height: 800)
     }
 }
 

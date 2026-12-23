@@ -184,13 +184,15 @@ struct ListRow<Content: View>: View {
 }
 
 /// Centered message for a screen with nothing to show yet, optionally with
-/// a little ASCII picture and a few doodles above the title (decoration only).
+/// the click-wheel player drawing and a few doodles above the title
+/// (decoration only).
 struct EmptyState: View {
     let title: String
     let message: String
-    var art: String?
-    /// Show the click-wheel player drawing (with its caption and doodles)
-    /// instead of `art` and `doodles`.
+    /// The plain player drawing between the doodles (no caption).
+    var drawing = false
+    /// Show the click-wheel player drawing with its "plug in" caption and its
+    /// own cord and sparkle, instead of `drawing` and `doodles`.
     var player = false
     var doodles: [Doodle] = []
     @Environment(\.palette) private var p
@@ -201,10 +203,10 @@ struct EmptyState: View {
                 // The player drawing brings its own cord and sparkle.
                 PlayerIllustration(caption: true, flanked: true)
                     .padding(.bottom, 6)
-            } else if art != nil || !doodles.isEmpty {
-                HStack(alignment: .center, spacing: 14) {
+            } else if drawing || !doodles.isEmpty {
+                HStack(alignment: .center, spacing: 16) {
                     if let first = doodles.first { DoodleView(doodle: first, size: 26) }
-                    if let art { AsciiArt(art) }
+                    if drawing { PlayerIllustration() }
                     ForEach(Array(doodles.dropFirst().prefix(2).enumerated()), id: \.offset) { _, d in
                         DoodleView(doodle: d, size: 24)
                     }

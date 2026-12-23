@@ -28,7 +28,7 @@ struct DuplicatesView: View {
                            message: model.hasScanned
                                ? "Every song on the player is stored once."
                                : "Scan the player on the Device tab to look for duplicates.",
-                           art: Ascii.screen,
+                           drawing: true,
                            doodles: model.hasScanned ? [.sparkle] : [.handArrow])
             } else {
                 autoCleanBox
