@@ -41,7 +41,9 @@ final class AppModel {
         plan = nil
     }
 
-    private(set) var libraryFolder: URL?
+    /// Set through `setLibraryFolder(_:)`, which also saves it and clears the
+    /// old scan; assigned directly only by offscreen fixtures.
+    var libraryFolder: URL?
 
     /// Every playable track in the library, after album-artist unification.
     var libraryTracks: [Track] = []

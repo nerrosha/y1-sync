@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 /// The window's sidebar: the Groove Puff + "Y1 Sync" lockup under the
-/// traffic lights, one row per screen (⌘1…⌘4), and the support, sound and
-/// appearance toggles at the bottom. Fixed width; it never collapses.
+/// traffic lights and one row per screen (⌘1…⌘4). Support, sounds and
+/// appearance live on the Settings screen. Fixed width; it never collapses.
 struct Sidebar: View {
     static let width: CGFloat = 218
 
@@ -17,8 +17,6 @@ struct Sidebar: View {
 
     @Binding var tab: ContentView.Tab
     let items: [Item]
-    @Binding var appearance: Appearance
-    @Binding var soundsOn: Bool
 
     @Environment(\.palette) private var p
 
@@ -42,10 +40,6 @@ struct Sidebar: View {
             .padding(.horizontal, 10)
 
             Spacer(minLength: 20)
-
-            utilities
-                .padding(.horizontal, 10)
-                .padding(.bottom, 16)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(p.sidebar.ignoresSafeArea())
@@ -72,52 +66,6 @@ struct Sidebar: View {
         .accessibilityLabel("Y1 Sync")
         .accessibilityAddTraits(.isHeader)
     }
-
-    // MARK: - Utilities
-
-    private var utilities: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            supportRow
-
-            UtilityRow(symbol: soundsOn ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                       title: "Sounds", value: soundsOn ? "On" : "Off") {
-                soundsOn.toggle()
-                AppSettings.soundsEnabled = soundsOn
-                if soundsOn { UISound.confirm.play() }
-            }
-            .help(soundsOn ? "Turn interface sounds off" : "Turn interface sounds on")
-            .accessibilityLabel(soundsOn ? "Sounds on" : "Sounds off")
-
-            AppearancePicker(selection: $appearance)
-                .padding(.top, 10)
-                .padding(.horizontal, 2)
-        }
-    }
-
-    /// "Support the author": a heart row that opens the donation page(s).
-    @ViewBuilder
-    private var supportRow: some View {
-        if Support.links.count == 1, let link = Support.links.first {
-            UtilityRow(symbol: "heart.fill", title: "Support", value: nil) {
-                NSWorkspace.shared.open(link.url)
-            }
-            .help("Support the author (\(link.title))")
-            .accessibilityLabel("Support the author")
-        } else if Support.links.count > 1 {
-            Menu {
-                ForEach(Support.links, id: \.title) { link in
-                    Button(link.title) { NSWorkspace.shared.open(link.url) }
-                }
-            } label: {
-                Label("Support", systemImage: "heart.fill")
-            }
-            .menuStyle(.borderlessButton)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .help("Support the author")
-            .accessibilityLabel("Support the author")
-        }
-    }
 }
 
 // MARK: - Rows
@@ -136,10 +84,7 @@ private struct NavRow: View {
     var body: some View {
         Button(action: select) {
             HStack(spacing: 10) {
-                Image(systemName: item.symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(active ? p.selectionIcon : p.inkSoft)
-                    .frame(width: 22)
+                NavIcon(symbol: item.symbol, color: active ? p.selectionIcon : p.inkSoft)
                 Text(item.title)
                     .font(.system(size: 14, weight: active ? .semibold : .medium))
                     .foregroundStyle(p.ink)
@@ -176,8 +121,30 @@ private struct NavRow: View {
     }
 }
 
-/// A quieter row for the toggles at the bottom of the sidebar.
-private struct UtilityRow: View {
+/// The same optical box for every row icon: each symbol is scaled to fit
+/// 19 × 17 pt (so a narrow glyph is not a thin sliver beside a wide one),
+/// one weight, one monochrome tint, centred in a 22 pt column.
+struct NavIcon: View {
+    let symbol: String
+    let color: Color
+
+    static let box = CGSize(width: 19, height: 17)
+
+    var body: some View {
+        Image(systemName: symbol)
+            .resizable()
+            .fontWeight(.medium)
+            .symbolRenderingMode(.monochrome)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: Self.box.width, height: Self.box.height)
+            .foregroundStyle(color)
+            .frame(width: 22)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A quiet row used for the support link in Settings.
+struct UtilityRow: View {
     let symbol: String
     let title: String
     let value: String?
@@ -217,7 +184,7 @@ private struct UtilityRow: View {
 }
 
 /// Auto / Day / Night as a small segmented control.
-private struct AppearancePicker: View {
+struct AppearancePicker: View {
     @Binding var selection: Appearance
     @Environment(\.palette) private var p
 

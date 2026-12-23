@@ -5,14 +5,18 @@ import Y1SyncCore
 
 /// Sync tab as one calm step at a time: connect the player, choose the music
 /// folder, compare, then review and copy. Only the current step gets a card;
-/// what is already set sits in a slim line at the top.
+/// what is already set sits in a slim line at the top, and the last sync's
+/// copied and skipped files fold in below the compare card.
 struct SyncScreen: View {
     @Bindable var model: AppModel
     @Binding var showAlbumPicker: Bool
+    /// Switches the window to the Settings tab (art size, lyrics, covers).
+    var openSettings: () -> Void = {}
 
     @State private var isDropTarget = false
     @State private var showFiles = false
     @State private var showAlbums = true
+    @State private var showLastSync = false
     @Environment(\.palette) private var p
 
     enum Step: Equatable { case connect, folder, compare, review }
@@ -41,7 +45,12 @@ struct SyncScreen: View {
             case .compare:
                 VStack(spacing: Pixel.gap) {
                     contextBar
-                    centered { compareCard }
+                    centered {
+                        VStack(spacing: Pixel.gap) {
+                            compareCard
+                            lastSyncCard
+                        }
+                    }
                 }
             case .review:
                 VStack(spacing: Pixel.gap) {
@@ -54,6 +63,7 @@ struct SyncScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // A music folder can be dropped anywhere on the tab, at any step.
         .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
+        .sheet(isPresented: $showLastSync) { lastSyncSheet }
     }
 
     /// A step card in the middle of the free space.
@@ -322,11 +332,11 @@ struct SyncScreen: View {
             stepHeading("Ready to compare")
             stepLine("See what is new in your music folder. Nothing is written until you press Sync.")
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 PixelTextField(placeholder: "Playlist name (optional)", text: $model.playlistName,
                                systemImage: "music.note.list")
-                    .frame(maxWidth: 300)
-                HStack(spacing: 16) { optionToggles }
+                    .frame(maxWidth: 320)
+                settingsLink
             }
             .padding(.vertical, 4)
 
@@ -356,7 +366,7 @@ struct SyncScreen: View {
     // MARK: - Step 4: review and copy
 
     private var copyBox: some View {
-        PixelBox(title: "Copy") {
+        PixelBox(title: "Review") {
             HStack(spacing: 10) {
                 headlineSticker
                 rescanButton
@@ -365,6 +375,9 @@ struct SyncScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     summary
+                    if case .done = model.phase, !model.lastChanges.isEmpty {
+                        lastSyncCard
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 6).padding(.bottom, 4)
@@ -434,7 +447,7 @@ struct SyncScreen: View {
     @ViewBuilder
     private var summary: some View {
         if let plan = model.plan {
-            stats(plan)
+            summaryLine(plan)
             albumSelection
 
             if let device = model.selectedDevice, plan.bytesToCopy > device.freeBytes {
@@ -525,50 +538,22 @@ struct SyncScreen: View {
         }
     }
 
-    /// Stats on one row when they fit; otherwise split over two rows so the
-    /// captions never get squeezed into wrapping.
-    private func stats(_ plan: SyncPlan) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                primaryStats(plan)
-                secondaryStats(plan)
-                Spacer(minLength: 0)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 12) {
-                    primaryStats(plan)
-                    Spacer(minLength: 0)
-                }
-                HStack(alignment: .top, spacing: 12) {
-                    secondaryStats(plan)
-                    Spacer(minLength: 0)
-                }
+    /// One labeled line instead of bare numbers: "3 tracks to copy, 135.7 MB,
+    /// 12 already on player", then the free space underneath.
+    private func summaryLine(_ plan: SyncPlan) -> some View {
+        let tooBig = model.selectedDevice.map { plan.bytesToCopy > $0.freeBytes } ?? false
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(SyncSummary.line(toCopy: plan.actions.count, bytes: plan.bytesToCopy,
+                                  alreadyThere: plan.upToDate.count, broken: model.brokenCount))
+                .font(.system(size: 17, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            if let device = model.selectedDevice {
+                Text(SyncSummary.space(needed: plan.bytesToCopy, free: device.freeBytes))
+                    .font(.system(size: 13))
+                    .foregroundStyle(tooBig ? p.bad : p.inkSoft)
             }
         }
-    }
-
-    @ViewBuilder
-    private func primaryStats(_ plan: SyncPlan) -> some View {
-        Stat(value: "\(plan.actions.count)", caption: "to copy")
-        Stat(value: model.hasExclusions
-                ? "\(model.selectedAlbumCount)/\(model.albumCount)"
-                : "\(model.albumCount)",
-             caption: "albums")
-        if let device = model.selectedDevice {
-            Stat(value: ByteFormat.string(plan.bytesToCopy),
-                 caption: "of \(ByteFormat.string(device.freeBytes)) free",
-                 kind: plan.bytesToCopy > device.freeBytes ? .bad : nil)
-        } else {
-            Stat(value: ByteFormat.string(plan.bytesToCopy), caption: "size")
-        }
-    }
-
-    @ViewBuilder
-    private func secondaryStats(_ plan: SyncPlan) -> some View {
-        Stat(value: "\(plan.upToDate.count)", caption: "already there")
-        if model.brokenCount > 0 {
-            Stat(value: "\(model.brokenCount)", caption: "broken", kind: .bad)
-        }
+        .accessibilityElement(children: .combine)
     }
 
     private var albumSelection: some View {
@@ -705,31 +690,121 @@ struct SyncScreen: View {
     // MARK: Pinned bottom
 
     private var options: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             PixelTextField(placeholder: "Playlist name (optional)", text: $model.playlistName,
                            systemImage: "music.note.list")
-                .frame(minWidth: 180, maxWidth: 240)
-            optionToggles
-            Spacer(minLength: 0)
+                .frame(minWidth: 220, maxWidth: 320)
+            Spacer(minLength: 8)
+            settingsLink
         }
     }
 
+    /// Art size, lyrics and covers live in Settings; this says what is on and
+    /// goes there.
+    private var settingsLink: some View {
+        Button {
+            UISound.cursor.play()
+            openSettings()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 11, weight: .semibold))
+                Text("Sync defaults in Settings")
+                    .underline()
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(p.inkSoft)
+            .lineLimit(1)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(syncDefaultsSummary)
+        .accessibilityHint("Opens Settings")
+    }
+
+    /// "Art ≤ 1000px · Lyrics off · Find art off" for the link's tooltip.
+    private var syncDefaultsSummary: String {
+        [model.resizeArtwork ? "Art ≤ \(model.maxArtDimension)px" : "Art kept as is",
+         "Lyrics " + (model.fetchLyrics ? "on" : "off"),
+         "Find art " + (model.fetchCovers ? "on" : "off")].joined(separator: " · ")
+    }
+
+    // MARK: - Last sync
+
+    /// What the last sync copied and skipped, folded in under the compare
+    /// card; a quiet hint until the first sync of this session.
     @ViewBuilder
-    private var optionToggles: some View {
-        // Oversized embedded art is the usual cause of the player
-        // lagging or locking up, so resizing is on by default.
-        PixelToggle("Art ≤ \(model.maxArtDimension)px", isOn: $model.resizeArtwork)
-            .fixedSize()
-            .help("Stock Innioasis firmware reads cover art from each file's tags "
-                  + "and misbehaves on large images. The originals are never modified.")
-        PixelToggle("Lyrics", isOn: $model.fetchLyrics)
-            .fixedSize()
-            .help("Fetch synced lyrics from LRCLIB and write .lrc files beside each "
-                  + "track. Sends artist, album and track names to lrclib.net.")
-        PixelToggle("Find art", isOn: $model.fetchCovers)
-            .fixedSize()
-            .help("Look up cover art on the Cover Art Archive for albums that have "
-                  + "none, and embed it. Sends artist and album names to musicbrainz.org.")
+    private var lastSyncCard: some View {
+        let changes = model.lastChanges
+        let skipped = model.reports.filter { !$0.isPlayable }
+        if changes.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: 11))
+                    .accessibilityHidden(true)
+                Text("After a sync, what was copied and skipped shows up here.")
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(p.inkSoft)
+            .frame(maxWidth: 580)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("Last sync").font(.pixel(15, bold: true))
+                        .accessibilityAddTraits(.isHeader)
+                    Tag(text: countLabel(changes.count, "copied", plural: "copied"), kind: .good)
+                    if !skipped.isEmpty {
+                        Tag(text: "\(skipped.count) skipped", kind: .warn)
+                    }
+                    Spacer(minLength: 8)
+                    if model.lastDeviceRoot != nil {
+                        Button("Details…") {
+                            UISound.open.play()
+                            showLastSync = true
+                        }
+                        .buttonStyle(PixelButtonStyle(compact: true))
+                        .fixedSize()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(changes.prefix(4)) { change in
+                        Text(change.devicePath.split(separator: "/").suffix(2).joined(separator: " / "))
+                            .font(.system(size: 12.5))
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    if changes.count > 4 {
+                        Text("… and \(changes.count - 4) more")
+                            .font(.system(size: 12)).foregroundStyle(p.inkSoft)
+                    }
+                }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .frame(maxWidth: 580, alignment: .leading)
+            .foregroundStyle(p.ink)
+            .pixelFrame(fill: p.card, border: p.ink, width: 2)
+        }
+    }
+
+    /// The full results: every copied file, playable straight off the player.
+    @ViewBuilder
+    private var lastSyncSheet: some View {
+        VStack(alignment: .leading, spacing: Pixel.gap) {
+            HStack {
+                Text("Last sync").font(.pixel(18, bold: true))
+                Spacer()
+                Button("Done") { showLastSync = false }
+                    .buttonStyle(PixelButtonStyle(compact: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+            if let root = model.lastDeviceRoot {
+                ResultsView(changes: model.lastChanges,
+                            skipped: model.reports.filter { !$0.isPlayable },
+                            deviceRoot: root)
+            }
+        }
+        .padding(24)
+        .frame(width: 920, height: 600)
+        .background(p.paper)
+        .themed()
     }
 
     private var action: some View {

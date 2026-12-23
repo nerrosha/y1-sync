@@ -179,7 +179,8 @@ struct DoodleShape: Shape {
 struct PlayerIllustration: View {
     /// Adds the "plug in your Y1" line under the drawing.
     var caption: Bool = false
-    /// Adds the cord and sparkle doodles either side of the player.
+    /// Adds a matched cord and sparkle either side of the player (same size
+    /// and height, so the player stays centred).
     var flanked: Bool = false
     @Environment(\.palette) private var p
 
@@ -189,11 +190,11 @@ struct PlayerIllustration: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 16) {
-                if flanked { DoodleView(doodle: .cordLoop, size: 28).offset(y: 10) }
+                if flanked { DoodleView(doodle: .cordLoop, size: EmptyArtView.flankSize) }
                 PlayerShape()
                     .stroke(p.inkSoft, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
                     .frame(width: Self.size.width, height: Self.size.height)
-                if flanked { DoodleView(doodle: .sparkle, size: 20).offset(y: -14) }
+                if flanked { DoodleView(doodle: .sparkle, size: EmptyArtView.flankSize) }
             }
             if caption {
                 Text(verbatim: Ascii.plugInCaption)
@@ -250,29 +251,26 @@ struct PlayerShape: Shape {
 // MARK: - Mascot
 
 /// The app-icon mascot (Groove Puff) drawn from the same vector geometry as
-/// assets/icon/AppIcon.svg. Day is the light icon (sky squircle, black
-/// cloud); night is the dark icon (charcoal squircle, sky cloud). Eyes and
-/// note are white in both, as in the Dock.
+/// assets/icon/AppIcon.svg. Both appearances use the sky squircle, as the
+/// Dock icon does: day is a black cloud with white eyes and note; night is a
+/// white cloud with dark eyes and note, crisp on a dark sidebar.
 struct MascotMark: View {
     var size: CGFloat = 20
     @Environment(\.palette) private var p
 
     static let sky = Color(hex: 0x7CC6F2)
     static let cloudInk = Color(hex: 0x141414)
-    static let charcoal = Color(hex: 0x12151B)
 
     var body: some View {
         let night = p.isNight
+        let cloud = night ? Color.white : Self.cloudInk
+        let detail = night ? Self.cloudInk : Color.white
         Canvas { context, canvas in
             context.scaleBy(x: canvas.width / 256, y: canvas.height / 256)
             let squircle = Path(roundedRect: CGRect(x: 8, y: 8, width: 240, height: 240),
                                 cornerRadius: 54, style: .continuous)
-            context.fill(squircle, with: .color(night ? Self.charcoal : Self.sky))
-            if night {
-                // A faint rim so the dark squircle still reads on a dark sidebar.
-                context.stroke(squircle, with: .color(.white.opacity(0.16)), lineWidth: 256 / canvas.width)
-            }
-            context.fill(Self.cloud, with: .color(night ? Self.sky : Self.cloudInk))
+            context.fill(squircle, with: .color(Self.sky))
+            context.fill(Self.cloud, with: .color(cloud))
 
             // Eyes: centred on the cloud, a slight friendly slant.
             var eyes = context
@@ -280,7 +278,7 @@ struct MascotMark: View {
             eyes.rotate(by: .degrees(-6))
             eyes.translateBy(x: -134, y: -136)
             for cx in [111.0, 157.0] {
-                eyes.fill(Path(ellipseIn: CGRect(x: cx - 12.5, y: 115, width: 25, height: 42)), with: .color(.white))
+                eyes.fill(Path(ellipseIn: CGRect(x: cx - 12.5, y: 115, width: 25, height: 42)), with: .color(detail))
             }
 
             // The note floats above the cloud, so it never sits half on it.
@@ -289,13 +287,13 @@ struct MascotMark: View {
             stem.addLine(to: CGPoint(x: 188, y: 32))
             stem.addLine(to: CGPoint(x: 210, y: 26))
             stem.addLine(to: CGPoint(x: 210, y: 54))
-            context.stroke(stem, with: .color(.white),
+            context.stroke(stem, with: .color(detail),
                            style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
             for (cx, cy) in [(182.0, 62.0), (204.0, 56.0)] {
                 var head = context
                 head.translateBy(x: cx, y: cy)
                 head.rotate(by: .degrees(-20))
-                head.fill(Path(ellipseIn: CGRect(x: -9, y: -7, width: 18, height: 14)), with: .color(.white))
+                head.fill(Path(ellipseIn: CGRect(x: -9, y: -7, width: 18, height: 14)), with: .color(detail))
             }
         }
         .frame(width: size, height: size)
@@ -318,4 +316,136 @@ struct MascotMark: View {
         p.closeSubpath()
         return p
     }()
+}
+
+// MARK: - Empty-state art
+
+/// One line drawing per screen, so no two empty states look alike: the player
+/// on Sync, headphones on Listening, a magnifier over a track list on Player,
+/// and two stacked copies on Dupes. All share the doodle stroke.
+enum EmptyArt: Hashable {
+    case player, headphones, scan, twins
+
+    /// Design size in points.
+    var size: CGSize {
+        switch self {
+        case .player: CGSize(width: 56, height: 88)   // PlayerIllustration.size
+        case .headphones: CGSize(width: 72, height: 72)
+        case .scan: CGSize(width: 76, height: 76)
+        case .twins: CGSize(width: 76, height: 76)
+        }
+    }
+}
+
+/// An `EmptyArt` drawing with an optional matched pair of doodles, one either
+/// side at the same size and height so the drawing stays dead centre.
+struct EmptyArtView: View {
+    let art: EmptyArt
+    var flanks: (Doodle, Doodle)?
+    @Environment(\.palette) private var p
+
+    static let flankSize: CGFloat = 22
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 18) {
+            if let flanks { DoodleView(doodle: flanks.0, size: Self.flankSize) }
+            drawing
+                .frame(width: art.size.width, height: art.size.height)
+            if let flanks { DoodleView(doodle: flanks.1, size: Self.flankSize) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var stroke: StrokeStyle {
+        StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round)
+    }
+
+    @ViewBuilder
+    private var drawing: some View {
+        switch art {
+        case .player: PlayerShape().stroke(p.inkSoft, style: stroke)
+        case .headphones: HeadphonesShape().stroke(p.inkSoft, style: stroke)
+        case .scan: ScanShape().stroke(p.inkSoft, style: stroke)
+        case .twins: TwinsShape().stroke(p.inkSoft, style: stroke)
+        }
+    }
+}
+
+/// Over-ear headphones with a little note between the cups (on a 72 × 72 grid).
+struct HeadphonesShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 72, sy = rect.height / 72
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: rect.minX + x * sx, y: rect.minY + y * sy, width: w * sx, height: h * sy)
+        }
+        var path = Path()
+        // Headband: outer and inner arcs.
+        path.move(to: pt(10, 44))
+        path.addCurve(to: pt(62, 44), control1: pt(8, 2), control2: pt(64, 2))
+        path.move(to: pt(16, 42))
+        path.addCurve(to: pt(56, 42), control1: pt(15, 12), control2: pt(57, 12))
+        // Ear cups.
+        path.addRoundedRect(in: box(5, 40, 15, 26), cornerSize: CGSize(width: 6 * sx, height: 6 * sy), style: .continuous)
+        path.addRoundedRect(in: box(52, 40, 15, 26), cornerSize: CGSize(width: 6 * sx, height: 6 * sy), style: .continuous)
+        // Cushion lines.
+        path.move(to: pt(20, 45)); path.addLine(to: pt(20, 61))
+        path.move(to: pt(52, 45)); path.addLine(to: pt(52, 61))
+        // A small note in the middle.
+        path.addEllipse(in: box(29, 54, 8, 6))
+        path.move(to: pt(37, 57)); path.addLine(to: pt(37, 40))
+        path.addQuadCurve(to: pt(43, 47), control: pt(39, 44))
+        return path
+    }
+}
+
+/// A track list with a magnifying glass over it (on a 76 × 76 grid).
+struct ScanShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 76, sy = rect.height / 76
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: rect.minX + x * sx, y: rect.minY + y * sy, width: w * sx, height: h * sy)
+        }
+        var path = Path()
+        // The list card.
+        path.addRoundedRect(in: box(4, 6, 52, 60), cornerSize: CGSize(width: 8 * sx, height: 8 * sy), style: .continuous)
+        for (i, len) in [CGFloat(30), 22, 26, 16].enumerated() {
+            let y = 18 + CGFloat(i) * 11
+            path.addEllipse(in: box(12, y - 2, 4, 4))
+            path.move(to: pt(21, y)); path.addLine(to: pt(21 + len, y))
+        }
+        // Magnifier over the lower-right corner.
+        path.addEllipse(in: box(38, 36, 24, 24))
+        path.move(to: pt(58.5, 56.5)); path.addLine(to: pt(70, 68))
+        return path
+    }
+}
+
+/// Two copies of the same song card, the back one offset (on a 76 × 76 grid).
+struct TwinsShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 76, sy = rect.height / 76
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: rect.minX + x * sx, y: rect.minY + y * sy, width: w * sx, height: h * sy)
+        }
+        var path = Path()
+        // Back card: only the parts not hidden by the front one.
+        path.move(to: pt(14, 18))
+        path.addLine(to: pt(14, 10))
+        path.addQuadCurve(to: pt(20, 4), control: pt(14, 4))
+        path.addLine(to: pt(64, 4))
+        path.addQuadCurve(to: pt(70, 10), control: pt(70, 4))
+        path.addLine(to: pt(70, 52))
+        path.addQuadCurve(to: pt(64, 58), control: pt(70, 58))
+        path.addLine(to: pt(62, 58))
+        // Front card.
+        path.addRoundedRect(in: box(6, 18, 56, 54), cornerSize: CGSize(width: 6 * sx, height: 6 * sy), style: .continuous)
+        // A note on the front card.
+        path.addEllipse(in: box(22, 50, 12, 9))
+        path.move(to: pt(34, 54)); path.addLine(to: pt(34, 30))
+        path.addQuadCurve(to: pt(44, 40), control: pt(37, 36))
+        return path
+    }
 }

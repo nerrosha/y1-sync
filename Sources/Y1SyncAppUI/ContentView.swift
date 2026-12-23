@@ -1,32 +1,39 @@
 import SwiftUI
 import Y1SyncCore
 
-/// The window shell: a fixed sidebar (brand, the four screens, and the
-/// support / appearance / sound toggles) beside the dotted paper, which holds
-/// whichever screen is selected and a bottom status bar with the player
-/// state and the live activity of both models.
+/// The window shell: a fixed sidebar (brand and the four screens: Sync,
+/// Listening, Player, Settings) beside the dotted paper, which holds whichever
+/// screen is selected and a bottom status bar with the player state and the
+/// live activity of both models.
 struct ContentView: View {
     @State private var model: AppModel
     @State private var deviceModel: DeviceModel
     @State private var tab: Tab
     @State private var showAlbumPicker = false
     @State private var soundsOn = AppSettings.soundsEnabled
+    @State private var updater = UpdateChecker()
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .auto
+    /// False for offscreen renders (screenshots): never look at mounted volumes.
+    private let live: Bool
+    private let playerSection: DeviceView.Section
 
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Tab: Hashable { case sync, results, device, duplicates }
+    enum Tab: Hashable { case sync, listening, player, settings }
 
-    init(model: AppModel = AppModel(), deviceModel: DeviceModel = DeviceModel(), tab: Tab = .sync) {
+    init(model: AppModel = AppModel(), deviceModel: DeviceModel = DeviceModel(), tab: Tab = .sync,
+         playerSection: DeviceView.Section = .fix, live: Bool = true) {
         _model = State(initialValue: model)
         _deviceModel = State(initialValue: deviceModel)
         _tab = State(initialValue: tab)
+        self.playerSection = playerSection
+        self.live = live
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar(tab: $tab, items: sidebarItems, appearance: $appearance, soundsOn: $soundsOn)
+            Sidebar(tab: $tab, items: sidebarItems)
                 .frame(width: Sidebar.width)
             Rectangle().fill(p.hairline).frame(width: Pixel.hairline)
                 .ignoresSafeArea()
@@ -42,10 +49,10 @@ struct ContentView: View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tab)
                     .padding(.horizontal, 24)
-                    // Clear the hidden title bar: the window can still be
-                    // dragged from the strip above the screen.
-                    .padding(.top, 40)
-                    .padding(.bottom, 20)
+                    // Equal top and bottom, so a centred empty card sits in
+                    // the true middle of the pane. The top still clears the
+                    // hidden title bar: the window drags from the strip above.
+                    .padding(.vertical, 32)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 rule
                 statusBar
@@ -60,6 +67,7 @@ struct ContentView: View {
         .foregroundStyle(p.ink)
         .frame(minWidth: 1040, minHeight: 700)
         .onAppear {
+            guard live else { return }
             model.refreshDevices()
             // Notice the player being plugged in or out without Refresh.
             model.startWatchingVolumes()
@@ -71,13 +79,9 @@ struct ContentView: View {
             deviceModel.onAlbumsRemoved = { albums in model.setIncluded(false, albums: albums) }
         }
         .onChange(of: model.selectedDevice?.url) { _, url in
-            // The Device and Duplicates tabs hold a scan of one specific
-            // player; never let it act on a different one.
+            // Listening and Player hold a scan of one specific player;
+            // never let it act on a different one.
             deviceModel.deviceChanged(to: url)
-        }
-        .onChange(of: model.lastChanges.count) { _, count in
-            // Jump to the results as soon as there is something to inspect.
-            if count > 0 { tab = .results }
         }
         .onChange(of: model.phase) { _, phase in
             switch phase {
@@ -101,11 +105,10 @@ struct ContentView: View {
     private var sidebarItems: [Sidebar.Item] {
         [
             Sidebar.Item(tab: .sync, title: "Sync", symbol: "arrow.triangle.2.circlepath"),
-            Sidebar.Item(tab: .results, title: "Results", symbol: "checklist",
-                         badge: model.lastChanges.isEmpty ? nil : model.lastChanges.count),
-            Sidebar.Item(tab: .device, title: "Device", symbol: "ipod"),
-            Sidebar.Item(tab: .duplicates, title: "Dupes", symbol: "square.on.square",
+            Sidebar.Item(tab: .listening, title: "Listening", symbol: "headphones"),
+            Sidebar.Item(tab: .player, title: "Player", symbol: "wrench.and.screwdriver",
                          badge: deviceModel.duplicates.isEmpty ? nil : deviceModel.duplicates.count),
+            Sidebar.Item(tab: .settings, title: "Settings", symbol: "gearshape"),
         ]
     }
 
@@ -186,22 +189,17 @@ struct ContentView: View {
     private var screen: some View {
         switch tab {
         case .sync:
-            SyncScreen(model: model, showAlbumPicker: $showAlbumPicker)
-        case .results:
-            if let root = model.lastDeviceRoot, !model.lastChanges.isEmpty {
-                ResultsView(changes: model.lastChanges,
-                            skipped: model.reports.filter { !$0.isPlayable },
-                            deviceRoot: root)
-            } else {
-                EmptyState(title: "Nothing synced yet",
-                           message: "Run a sync and every copied file shows up here — "
-                               + "play it straight off the player to check its cover and lyrics.",
-                           drawing: true, doodles: [.quarterNote, .sparkle])
-            }
-        case .device:
-            DeviceView(model: deviceModel, device: model.selectedDevice)
-        case .duplicates:
-            DuplicatesView(model: deviceModel)
+            SyncScreen(model: model, showAlbumPicker: $showAlbumPicker,
+                       openSettings: { tab = .settings })
+        case .listening:
+            DeviceView(model: deviceModel, device: model.selectedDevice, mode: .listening)
+        case .player:
+            DeviceView(model: deviceModel, device: model.selectedDevice, mode: .player,
+                       section: playerSection)
+        case .settings:
+            SettingsView(model: model, deviceModel: deviceModel,
+                         appearance: $appearance, soundsOn: $soundsOn,
+                         chooseAlbums: { showAlbumPicker = true }, updater: updater)
         }
     }
 }
@@ -232,5 +230,6 @@ private struct SettingsSaver: ViewModifier {
             .onChange(of: model.fetchLyrics) { model.saveSettings() }
             .onChange(of: model.fetchCovers) { model.saveSettings() }
             .onChange(of: model.autoCompare) { model.saveSettings() }
+            .onChange(of: model.maxArtDimension) { model.saveSettings() }
     }
 }

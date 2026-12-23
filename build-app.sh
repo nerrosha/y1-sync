@@ -107,6 +107,12 @@ if ditto "$APP" "$SIGN_TMP/$APP_NAME.app" \
    && codesign --force --deep --sign - "$SIGN_TMP/$APP_NAME.app" 2>/dev/null; then
     rm -rf "$APP"
     ditto "$SIGN_TMP/$APP_NAME.app" "$APP"
+    # The synced folder tags the copied bundle folder with Finder info again,
+    # which `codesign --verify --strict` rejects; it is not part of the
+    # signature, so drop it from the bundle root.
+    xattr -d com.apple.FinderInfo "$APP" 2>/dev/null || true
+    codesign --verify --deep --strict "$APP" 2>/dev/null \
+        || echo "note: signature check failed; run: codesign --verify --deep --strict '$APP'"
 else
     echo "note: ad-hoc codesign failed; the app may need a right-click > Open"
 fi

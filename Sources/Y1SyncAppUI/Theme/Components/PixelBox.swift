@@ -183,48 +183,36 @@ struct ListRow<Content: View>: View {
     }
 }
 
-/// Centered message for a screen with nothing to show yet, optionally with
-/// the click-wheel player drawing and a few doodles above the title
-/// (decoration only).
+/// Centered message for a screen with nothing to show yet, with that
+/// screen's own line drawing (and a matched pair of doodles) above the title.
+/// Decoration only.
 struct EmptyState: View {
     let title: String
     let message: String
-    /// The plain player drawing between the doodles (no caption).
-    var drawing = false
-    /// Show the click-wheel player drawing with its "plug in" caption and its
-    /// own cord and sparkle, instead of `drawing` and `doodles`.
-    var player = false
-    var doodles: [Doodle] = []
+    var art: EmptyArt?
+    var flanks: (Doodle, Doodle)?
+    /// A small monospaced line under the drawing (the "plug in" caption).
+    var caption: String?
     @Environment(\.palette) private var p
-
-    /// Fits two 24 pt doodles side by side.
-    private static let slotWidth: CGFloat = 56
 
     var body: some View {
         VStack(spacing: 10) {
-            if player {
-                // The player drawing brings its own cord and sparkle.
-                PlayerIllustration(caption: true, flanked: true)
-                    .padding(.bottom, 6)
-            } else if drawing || !doodles.isEmpty {
-                // Equal side slots keep the drawing dead-centre whatever the
-                // doodles are, so it sits in the same spot on every tab.
-                HStack(alignment: .center, spacing: 16) {
-                    HStack(spacing: 0) {
-                        if let first = doodles.first { DoodleView(doodle: first, size: 26) }
+            if let art {
+                VStack(spacing: 10) {
+                    EmptyArtView(art: art, flanks: flanks)
+                    if let caption {
+                        Text(verbatim: caption)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(p.inkSoft)
+                            .fixedSize()
+                            .accessibilityHidden(true)
                     }
-                    .frame(width: Self.slotWidth, alignment: .trailing)
-                    if drawing { PlayerIllustration() }
-                    HStack(spacing: 8) {
-                        ForEach(Array(doodles.dropFirst().prefix(2).enumerated()), id: \.offset) { _, d in
-                            DoodleView(doodle: d, size: 24)
-                        }
-                    }
-                    .frame(width: Self.slotWidth, alignment: .leading)
                 }
                 .padding(.bottom, 6)
             }
             Text(title).font(.pixel(22, bold: true))
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             Text(message)
                 .font(.system(size: 14))
                 .foregroundStyle(p.inkSoft)
