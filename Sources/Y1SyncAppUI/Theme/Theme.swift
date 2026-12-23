@@ -26,20 +26,70 @@ struct Palette: Sendable, Equatable {
     var warn: Color
     var bad: Color
     var isNight: Bool
+    /// Hairline border around cards, fields and buttons.
+    var hairline: Color
+    /// The dot grid printed on the paper only (never on cards or lists).
+    var dot: Color
+    /// Soft drop shadow under cards.
+    var shadow: Color
 
     static let day = Palette(
         paper: Color(hex: 0xF3EFE6), card: .white, ink: Color(hex: 0x1A1A1A),
         inkSoft: Color(hex: 0x5A554B), line: Color(hex: 0xD6D0C4),
         accent: Color(hex: 0x2D6CDF), accentShade: Color(hex: 0x1D4AA0), onAccent: .white,
         good: Color(hex: 0x2F7D3B), warn: Color(hex: 0xB04E14), bad: Color(hex: 0xC42B2B),
-        isNight: false)
+        isNight: false,
+        hairline: Color(hex: 0x1A1A1A, opacity: 0.14),
+        dot: Color(hex: 0x1A1A1A, opacity: 0.12),
+        shadow: Color(hex: 0x1A1A1A, opacity: 0.06))
 
     static let night = Palette(
         paper: Color(hex: 0x16151A), card: Color(hex: 0x211F26), ink: Color(hex: 0xECE8DE),
         inkSoft: Color(hex: 0xA9A39A), line: Color(hex: 0x3A3742),
         accent: Color(hex: 0x6E9BFF), accentShade: Color(hex: 0x4A6FD0), onAccent: Color(hex: 0x0E0D12),
         good: Color(hex: 0x7FD18B), warn: Color(hex: 0xF2A65A), bad: Color(hex: 0xFF7A7A),
-        isNight: true)
+        isNight: true,
+        hairline: Color(hex: 0xECE8DE, opacity: 0.14),
+        dot: Color(hex: 0xECE8DE, opacity: 0.10),
+        shadow: Color.black.opacity(0.35))
+}
+
+// MARK: - Sticker tones
+
+/// Die-cut sticker colours. The same in day and night: a sticker is a
+/// printed object with its own white edge, so it reads on either paper.
+enum StickerTone: Sendable {
+    /// Player connected, synced, "N improved".
+    case lime
+    /// No player.
+    case ink
+    /// Plan ready.
+    case sky
+    /// Stopped, undo available.
+    case butter
+    /// Read back (every copy checked on the player).
+    case lavender
+    /// Remembered merges.
+    case pink
+
+    var background: Color {
+        switch self {
+        case .lime: Color(hex: 0xD5FF65)
+        case .ink: Color(hex: 0x1A1A1A)
+        case .sky: Color(hex: 0x9ED8F7)
+        case .butter: Color(hex: 0xFFE27A)
+        case .lavender: Color(hex: 0xDCD3FA)
+        case .pink: Color(hex: 0xFFB3D1)
+        }
+    }
+
+    var text: Color { self == .ink ? .white : Color(hex: 0x1A1A1A) }
+
+    static let edge = Color.white
+    static let outline = Color(hex: 0x1A1A1A)
+    /// Primary action fill (acid lime) and its text.
+    static let action = Color(hex: 0xD5FF65)
+    static let onAction = Color(hex: 0x1A1A1A)
 }
 
 extension Color {
@@ -55,9 +105,18 @@ extension Color {
 // MARK: - Metrics
 
 enum Pixel {
-    /// One "pixel" of the pixel-art chrome: border width and corner notch.
+    /// Inner inset of framed content (was the pixel border width).
     static let unit: CGFloat = 3
     static let gap: CGFloat = 16
+    /// Corner radius of cards (boxes, dialogs, panels).
+    static let cardRadius: CGFloat = 13
+    /// Corner radius of controls (buttons, fields, tags, list rows).
+    static let controlRadius: CGFloat = 9
+    /// Hairline border width.
+    static let hairline: CGFloat = 1
+    /// Dot grid on the paper: spacing and dot radius.
+    static let dotSpacing: CGFloat = 18
+    static let dotRadius: CGFloat = 1
 }
 
 // MARK: - Environment

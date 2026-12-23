@@ -2,9 +2,9 @@ import SwiftUI
 
 // MARK: - Buttons
 
-/// Pixel button. `.primary` is the single accent-coloured action on a screen;
-/// everything else is `.normal`. Pressing removes the inner shade and nudges
-/// the face down a pixel.
+/// Rounded button. `.primary` is the single acid-lime action on a screen;
+/// everything else is `.normal`. A thin lip sits under the face; pressing
+/// drops the face onto it.
 struct PixelButtonStyle: ButtonStyle {
     enum Kind { case primary, normal }
     var kind: Kind = .normal
@@ -24,27 +24,21 @@ struct PixelButtonStyle: ButtonStyle {
         var body: some View {
             let pressed = configuration.isPressed && isEnabled
             let primary = kind == .primary
-            let u = Pixel.unit
+            let lip: CGFloat = 2
+            let shape = RoundedRectangle(cornerRadius: compact ? 8 : Pixel.controlRadius, style: .continuous)
+            let edge = primary ? StickerTone.outline.opacity(0.85) : p.hairline
             configuration.label
                 .font(.pixel(compact ? 13 : 15, bold: primary))
-                .foregroundStyle(primary ? p.onAccent : p.ink)
+                .foregroundStyle(primary ? StickerTone.onAction : p.ink)
                 .padding(.horizontal, compact ? 10 : 16)
                 .padding(.vertical, compact ? 4 : 7)
-                .padding(.bottom, pressed ? 0 : u)          // room for the shade
-                .padding(.top, pressed ? u : 0)
-                .background(
-                    ZStack(alignment: .bottom) {
-                        PixelRect(notch: u).fill(p.ink)
-                        PixelRect(notch: u).fill(primary ? p.accent : p.card).padding(u)
-                        if !pressed {
-                            // Inner bottom shade — the classic pixel "bevel".
-                            Rectangle().fill(primary ? p.accentShade : p.line)
-                                .frame(height: u)
-                                .padding(.horizontal, u * 2)
-                                .padding(.bottom, u)
-                        }
-                    }
-                )
+                .background(shape.fill(primary ? StickerTone.action : p.card))
+                .overlay(shape.strokeBorder(edge, lineWidth: Pixel.hairline))
+                .offset(y: pressed ? lip : 0)
+                .background(shape.fill(primary ? StickerTone.outline.opacity(0.85) : p.line)
+                    .offset(y: lip)
+                    .accessibilityHidden(true))
+                .padding(.bottom, lip)
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(Rectangle())
         }
@@ -55,7 +49,7 @@ struct PixelButtonStyle: ButtonStyle {
 
 enum CheckState: Equatable { case on, off, mixed }
 
-/// Pixel checkbox; can show "some but not all" for an artist with only part
+/// Rounded checkbox; can show "some but not all" for an artist with only part
 /// of their albums ticked.
 struct PixelCheckbox: View {
     let state: CheckState
@@ -69,10 +63,15 @@ struct PixelCheckbox: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 ZStack {
-                    PixelFrame(fill: p.card, border: p.ink, width: 2)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(state == .off ? p.card : p.ink)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(state == .off ? p.inkSoft : p.ink, lineWidth: 1.5)
                     switch state {
-                    case .on: Rectangle().fill(p.ink).padding(5)
-                    case .mixed: Rectangle().fill(p.ink).frame(height: 3).padding(.horizontal, 5)
+                    case .on:
+                        Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(p.card)
+                    case .mixed:
+                        Capsule().fill(p.card).frame(height: 2.5).padding(.horizontal, 4)
                     case .off: EmptyView()
                     }
                 }
@@ -107,7 +106,7 @@ struct PixelToggle: View {
 
 // MARK: - Fields
 
-/// Pixel frame around an input or a value (device picker, search, paths).
+/// Rounded frame around an input or a value (device picker, search, paths).
 struct PixelField<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.palette) private var p
@@ -148,7 +147,7 @@ struct PixelTab<ID: Hashable>: Identifiable {
     var badge: Int?
 }
 
-/// Plain pixel tabs: the active one is a solid ink block. ⌘1…⌘4 switch.
+/// Plain tabs: the active one is a solid ink pill. ⌘1…⌘4 switch.
 struct PixelTabBar<ID: Hashable>: View {
     let tabs: [PixelTab<ID>]
     @Binding var selection: ID
@@ -171,12 +170,12 @@ struct PixelTabBar<ID: Hashable>: View {
                             Text("\(badge)").font(.pixel(12, bold: true))
                                 .foregroundStyle(active ? p.ink : p.card)
                                 .padding(.horizontal, 5)
-                                .background(PixelRect(notch: 2).fill(active ? p.card : p.ink))
+                                .background(Capsule().fill(active ? p.card : p.ink))
                         }
                     }
                     .foregroundStyle(active ? p.card : p.ink)
                     .padding(.horizontal, 12).padding(.vertical, 5)
-                    .background(active ? PixelRect(notch: Pixel.unit).fill(p.ink) : nil)
+                    .background(active ? RoundedRectangle(cornerRadius: Pixel.controlRadius, style: .continuous).fill(p.ink) : nil)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -195,7 +194,7 @@ struct PixelTabBar<ID: Hashable>: View {
 
 // MARK: - Progress
 
-/// A row of chunky blocks filled left to right.
+/// A row of rounded segments filled left to right.
 struct PixelProgress: View {
     var value: Double
     var blocks = 20
@@ -205,8 +204,9 @@ struct PixelProgress: View {
         let filled = Int((min(max(value, 0), 1) * Double(blocks)).rounded(.down))
         HStack(spacing: 2) {
             ForEach(0..<blocks, id: \.self) { i in
-                Rectangle().fill(i < filled ? p.accent : p.line)
-                    .frame(height: 10)
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(i < filled ? p.accent : p.line)
+                    .frame(height: 8)
             }
         }
         .accessibilityElement(children: .ignore)

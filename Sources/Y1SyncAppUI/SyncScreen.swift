@@ -36,6 +36,7 @@ struct SyncScreen: View {
                 // The single most common reason a Y1 doesn't appear.
                 Notice(kind: .warn,
                        text: Wording.noPlayer + ". It won't mount until you do.")
+                plugInHero
             } else {
                 PixelField {
                     Menu {
@@ -73,6 +74,17 @@ struct SyncScreen: View {
                           + "what would be copied. Nothing is written until you press Sync.")
             }
         }
+    }
+
+    /// Decoration under the "no player" notice: the plug-in picture.
+    private var plugInHero: some View {
+        HStack(alignment: .center, spacing: 10) {
+            DoodleView(doodle: .cordLoop, size: 28)
+            AsciiArt(Ascii.plugIn)
+            DoodleView(doodle: .sparkle, size: 20)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
     }
 
     /// Which software the player runs: detected from the card, changeable by hand.
@@ -153,6 +165,8 @@ struct SyncScreen: View {
 
     private var copyBox: some View {
         PixelBox(title: "Copy", step: 3) {
+            headlineSticker
+        } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if model.plan != nil {
@@ -167,11 +181,44 @@ struct SyncScreen: View {
             .scrollIndicators(.automatic)
             .frame(maxHeight: .infinity)
 
-            Rectangle().fill(p.line).frame(height: 2)
+            Rectangle().fill(p.hairline).frame(height: Pixel.hairline)
                 .accessibilityHidden(true)
 
             options
             action
+        }
+    }
+
+    // MARK: Headline sticker
+
+    /// At most one sticker, for the headline state of the Copy box. Derived
+    /// only from the existing phase and plan; warnings stay as notices.
+    @ViewBuilder
+    private var headlineSticker: some View {
+        switch model.phase {
+        case .done(let message):
+            if message.hasPrefix("Stopped.") {
+                Sticker(text: "Stopped", tone: .butter, tilt: 3)
+            } else if message.contains("was checked on the player") {
+                Sticker(text: "Read back ✓", tone: .lavender, tilt: -3)
+            } else {
+                Sticker(text: "Synced", tone: .lime, tilt: -3)
+            }
+        case .planned:
+            if let plan = model.plan, !plan.actions.isEmpty {
+                Sticker(text: "Plan ready · \(plan.actions.count) to copy", tone: .sky, tilt: -2)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    /// Completion accent beside the "done" notice (not for a stopped sync).
+    private var syncedAccent: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            DoodleView(doodle: .quarterNote, size: 24)
+            AsciiArt(Ascii.synced)
+            DoodleView(doodle: .sparkle, size: 20)
         }
     }
 
@@ -540,7 +587,13 @@ struct SyncScreen: View {
 
             switch model.phase {
             case .done(let message):
-                Notice(kind: .good, text: message + "  Eject the player before unplugging.")
+                HStack(alignment: .bottom, spacing: 16) {
+                    Notice(kind: .good, text: message + "  Eject the player before unplugging.")
+                    if !message.hasPrefix("Stopped.") {
+                        Spacer(minLength: 0)
+                        syncedAccent
+                    }
+                }
             case .failed(let message) where model.plan != nil:
                 Notice(kind: .bad, text: message)
             default:

@@ -1,7 +1,7 @@
 import SwiftUI
 import Y1SyncCore
 
-/// The window shell: flat paper, a top bar (title, tabs, appearance, sound),
+/// The window shell: dotted paper, a top bar (title, tabs, appearance, sound),
 /// whichever screen is selected, and a bottom status bar with the player
 /// state and the live activity of both models.
 struct ContentView: View {
@@ -30,7 +30,8 @@ struct ContentView: View {
         // instead of below the (hidden) title bar's safe area.
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(p.ink)
-        .background(p.paper.ignoresSafeArea())
+        // Only the paper shows dots; cards, lists and the bars stay solid.
+        .background(DotGrid().ignoresSafeArea())
         .frame(minWidth: 900, minHeight: 680)
         .onAppear {
             model.refreshDevices()
@@ -65,9 +66,9 @@ struct ContentView: View {
         }
     }
 
-    /// A one-unit ink line between the chrome and the screen.
+    /// A hairline between the chrome and the screen.
     private var rule: some View {
-        Rectangle().fill(p.ink).frame(height: Pixel.unit)
+        Rectangle().fill(p.hairline).frame(height: Pixel.hairline)
             .accessibilityHidden(true)
     }
 
@@ -75,11 +76,14 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 18) {
-            Text("Y1 SYNC")
-                .font(.pixel(22, bold: true))
-                .lineLimit(1)
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                MascotMark(size: 20)
+                Text("Y1 SYNC")
+                    .font(.pixel(22, bold: true))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             PixelTabBar(tabs: tabs, selection: $tab)
                 .fixedSize()
@@ -181,12 +185,15 @@ struct ContentView: View {
 
     @ViewBuilder
     private var playerState: some View {
+        // The sticker is the first words of the same status line, so the
+        // wording (and what VoiceOver reads) is unchanged.
         HStack(spacing: 8) {
             if let device = model.selectedDevice {
-                Image(systemName: "checkmark.square.fill")
-                    .foregroundStyle(p.good)
-                    .accessibilityHidden(true)
-                Text("\(device.name) connected · \(device.details)")
+                Sticker(text: "\(device.name) connected", tone: .lime, tilt: -3)
+                Text("· \(device.details)")
+            } else if let split = Wording.noPlayer.range(of: " — ") {
+                Sticker(text: String(Wording.noPlayer[..<split.lowerBound]), tone: .ink, tilt: 3)
+                Text("— " + Wording.noPlayer[split.upperBound...])
             } else {
                 Image(systemName: "exclamationmark.square.fill")
                     .foregroundStyle(p.warn)
@@ -194,6 +201,9 @@ struct ContentView: View {
                 Text(Wording.noPlayer)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.selectedDevice.map { "\($0.name) connected · \($0.details)" }
+                            ?? Wording.noPlayer)
         .font(.pixel(13))
         .foregroundStyle(p.ink)
         .lineLimit(1)
@@ -249,7 +259,8 @@ struct ContentView: View {
             } else {
                 EmptyState(title: "Nothing synced yet",
                            message: "Run a sync and every copied file shows up here — "
-                               + "play it straight off the player to check its cover and lyrics.")
+                               + "play it straight off the player to check its cover and lyrics.",
+                           art: Ascii.nothingSynced, doodles: [.quarterNote, .sparkle])
             }
         case .device:
             DeviceView(model: deviceModel, device: model.selectedDevice)

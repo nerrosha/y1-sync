@@ -10,8 +10,8 @@ struct UndoBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "arrow.uturn.backward.square.fill")
-                .font(.system(size: 18))
+            // The title already says it; the sticker is the visual headline.
+            Sticker(text: "Undo available", tone: .butter, tilt: -3)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.pixel(15, bold: true))
@@ -31,7 +31,7 @@ struct UndoBanner: View {
     }
 }
 
-/// Pixel confirmation box that replaces the system dialog. Return confirms,
+/// Rounded confirmation card that replaces the system dialog. Return confirms,
 /// Esc or a click outside cancels.
 private struct PixelConfirm: ViewModifier {
     @Binding var isPresented: Bool

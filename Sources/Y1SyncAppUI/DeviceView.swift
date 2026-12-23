@@ -89,7 +89,8 @@ struct DeviceView: View {
                 }
             } else if device == nil {
                 EmptyState(title: "No player",
-                           message: Wording.noPlayer + ". It shows up here by itself.")
+                           message: Wording.noPlayer + ". It shows up here by itself.",
+                           art: Ascii.plugIn, doodles: [.cordLoop, .sparkle])
             } else if model.isBusy {
                 EmptyState(title: "Reading the player…",
                            message: "Reading every file's tags takes a minute on a full card. "
@@ -97,7 +98,8 @@ struct DeviceView: View {
             } else {
                 EmptyState(title: "Nothing scanned yet",
                            message: "Reads what is already on it — nothing is changed until you "
-                               + "confirm. Then tidy names, clear junk, add lyrics and covers.")
+                               + "confirm. Then tidy names, clear junk, add lyrics and covers.",
+                           art: Ascii.screen, doodles: [.clickWheel, .handArrow])
             }
 
             Spacer(minLength: 0)
@@ -554,6 +556,12 @@ struct DeviceView: View {
     private var mergeRulesSection: some View {
         if !model.mergeRules.isEmpty || !model.suggestedRules.isEmpty {
             PixelBox(title: "Remembered merges") {
+                // Headline only when nothing needs attention: never next to the
+                // "spells … differently" warning or the undo banner's sticker.
+                if !model.mergeRules.isEmpty, model.suggestedRules.isEmpty, model.undoSession == nil {
+                    Sticker(text: "Merged", tone: .pink, tilt: 3)
+                }
+            } content: {
                 Text("Your merges are repeated on every sync: files are renamed as they are copied, "
                      + "so the old spellings in your library do not come back. The library itself is "
                      + "never changed.")

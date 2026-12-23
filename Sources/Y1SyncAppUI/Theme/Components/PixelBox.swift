@@ -1,43 +1,25 @@
 import SwiftUI
 
-// MARK: - Shape
+// MARK: - Frame
 
-/// A rectangle with one-pixel notched corners — the classic pixel-art box.
-struct PixelRect: Shape {
-    var notch: CGFloat = Pixel.unit
-
-    func path(in r: CGRect) -> Path {
-        let n = min(notch, r.width / 2, r.height / 2)
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + n, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - n, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - n, y: r.minY + n))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + n))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - n))
-        p.addLine(to: CGPoint(x: r.maxX - n, y: r.maxY - n))
-        p.addLine(to: CGPoint(x: r.maxX - n, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX + n, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX + n, y: r.maxY - n))
-        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - n))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + n))
-        p.addLine(to: CGPoint(x: r.minX + n, y: r.minY + n))
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// Filled pixel box with a solid pixel border.
+/// Filled rounded card with a 1 pt hairline border. The name is kept from the
+/// pixel-art days so every caller stays the same: a `width` of `Pixel.unit`
+/// or more means a card (big radius, soft shadow); thinner means a control
+/// (field, tag, inner panel). An ink border is softened to the hairline.
 struct PixelFrame: View {
     var fill: Color
     var border: Color
     var width: CGFloat = Pixel.unit
+    @Environment(\.palette) private var p
 
     var body: some View {
-        ZStack {
-            PixelRect(notch: width).fill(border)
-            PixelRect(notch: width).fill(fill).padding(width)
-        }
-        .accessibilityHidden(true)
+        let card = width >= Pixel.unit
+        let shape = RoundedRectangle(cornerRadius: card ? Pixel.cardRadius : Pixel.controlRadius,
+                                     style: .continuous)
+        shape.fill(fill)
+            .overlay(shape.strokeBorder(border == p.ink ? p.hairline : border, lineWidth: Pixel.hairline))
+            .shadow(color: card ? p.shadow : .clear, radius: card ? 3 : 0, y: card ? 1 : 0)
+            .accessibilityHidden(true)
     }
 }
 
@@ -49,7 +31,7 @@ extension View {
 
 // MARK: - Box
 
-/// The standard content block: a white pixel box with an optional numbered
+/// The standard content block: a rounded card with an optional numbered
 /// heading ("1  Player") so the order of things is obvious at a glance.
 struct PixelBox<Content: View, Accessory: View>: View {
     var title: String?
@@ -60,15 +42,15 @@ struct PixelBox<Content: View, Accessory: View>: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if let title {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     if let step {
                         Text("\(step)")
-                            .font(.pixel(14, bold: true))
+                            .font(.pixel(13, bold: true))
                             .foregroundStyle(p.card)
-                            .frame(width: 22, height: 22)
-                            .background(PixelRect(notch: 2).fill(p.ink))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(p.ink))
                             .accessibilityLabel("Step \(step)")
                     }
                     Text(title).font(.pixel(18, bold: true))
@@ -80,7 +62,7 @@ struct PixelBox<Content: View, Accessory: View>: View {
             }
             content
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .foregroundStyle(p.ink)
         .pixelFrame(fill: p.card, border: p.ink)
@@ -149,12 +131,16 @@ struct Tag: View {
             .font(.pixel(12))
             .lineLimit(1)
             .foregroundStyle(kind == .info ? p.ink : p.color(for: kind))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .pixelFrame(fill: p.card, border: kind == .info ? p.line : p.color(for: kind), width: 2)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(
+                Capsule().fill(p.card)
+                    .overlay(Capsule().strokeBorder(kind == .info ? p.line : p.color(for: kind),
+                                                    lineWidth: Pixel.hairline))
+                    .accessibilityHidden(true))
     }
 }
 
-/// Big pixel number with a caption under it.
+/// Big number with a caption under it.
 struct Stat: View {
     let value: String
     let caption: String
@@ -173,7 +159,7 @@ struct Stat: View {
     }
 }
 
-/// A list row; the selected one is a solid ink bar with a ">" marker,
+/// A list row; the selected one is a solid ink pill with a ">" marker,
 /// like a menu on the player itself.
 struct ListRow<Content: View>: View {
     let selected: Bool
@@ -189,20 +175,35 @@ struct ListRow<Content: View>: View {
         .padding(.horizontal, 8).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(selected ? p.card : p.ink)
-        .background(selected ? p.ink : Color.clear)
+        .background(selected
+            ? RoundedRectangle(cornerRadius: 7, style: .continuous).fill(p.ink)
+            : nil)
         .contentShape(Rectangle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// Centered message for a screen with nothing to show yet.
+/// Centered message for a screen with nothing to show yet, optionally with
+/// a little ASCII picture and a few doodles above the title (decoration only).
 struct EmptyState: View {
     let title: String
     let message: String
+    var art: String?
+    var doodles: [Doodle] = []
     @Environment(\.palette) private var p
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
+            if art != nil || !doodles.isEmpty {
+                HStack(alignment: .center, spacing: 14) {
+                    if let first = doodles.first { DoodleView(doodle: first, size: 26) }
+                    if let art { AsciiArt(art) }
+                    ForEach(Array(doodles.dropFirst().prefix(2).enumerated()), id: \.offset) { _, d in
+                        DoodleView(doodle: d, size: 24)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
             Text(title).font(.pixel(22, bold: true))
             Text(message)
                 .font(.system(size: 14))
@@ -210,8 +211,8 @@ struct EmptyState: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(28)
-        .frame(maxWidth: 420)
+        .padding(30)
+        .frame(maxWidth: 460)
         .foregroundStyle(p.ink)
         .pixelFrame(fill: p.card, border: p.ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

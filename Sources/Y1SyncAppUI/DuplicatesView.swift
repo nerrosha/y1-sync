@@ -27,7 +27,9 @@ struct DuplicatesView: View {
                 EmptyState(title: model.hasScanned ? "No duplicates" : "Nothing scanned yet",
                            message: model.hasScanned
                                ? "Every song on the player is stored once."
-                               : "Scan the player on the Device tab to look for duplicates.")
+                               : "Scan the player on the Device tab to look for duplicates.",
+                           art: Ascii.screen,
+                           doodles: model.hasScanned ? [.sparkle] : [.handArrow])
             } else {
                 autoCleanBox
                 ScrollView {
