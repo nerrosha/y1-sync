@@ -6,7 +6,7 @@
 
 <p align="center">
   Keep your music library on an <b>Innioasis Y1</b> in order — from your Mac.<br>
-  Copies only what is missing, checks every file, fixes the mess, never deletes anything for good.
+  Copies only what is missing, checks every copy, fixes the mess, and clean-ups can be undone.
 </p>
 
 <p align="center">
@@ -50,7 +50,8 @@ library to the player and cleans up what is already there.
 **Sync**
 - Compares your library with the player and copies **only what is missing**. Run it again and nothing is copied twice.
 - Shows **what will change before anything is written** — per album, with sizes and the reason for every replacement.
-- Every copied file is flushed to the card and **read back and verified** before it is put in place. A failed or interrupted copy never replaces a good file. **Stop** any time; finished files stay.
+- Every copied file is flushed to the card and **checked on the card** (its size, and its first and last 64 KB read back) before it is put in place. A failed or interrupted copy never replaces a good file. **Stop** any time; finished files stay.
+- When a file on the player is **replaced** (cut off, or different from your library), the old copy is moved aside first and removed only once the new one is in place. It is not kept for Undo.
 - Checks files first and skips empty, truncated and corrupt ones.
 - Shrinks oversized embedded cover art on the copy (your library files are never touched) and adds synced lyrics (`.lrc`) and missing covers on request.
 - Speed and time left while it runs; unchanged files are not re-read on later scans, so scanning a full card takes a fraction of a second instead of over a minute.
@@ -67,7 +68,7 @@ library to the player and cleans up what is already there.
 - **Formats**: every format, bit depth and sample rate on the card, with optional limits for what your player cannot play.
 
 **Safe by design**
-Nothing is deleted straight away: files go to a hidden undo folder on the player, and **Undo** puts them back. Audio is **never converted or re-encoded** — only tags and cover art are rewritten, and the audio bytes stay identical.
+Clean-ups (tidy, duplicates, merges, freeing space, removing broken files) delete nothing straight away: files go to a hidden undo folder on the player, and **Undo** puts them back. The one exception is a sync replacing a file, described above. Audio is **never converted or re-encoded** — only tags and cover art are rewritten, and the audio bytes stay identical.
 
 ## Works with your firmware
 
@@ -140,8 +141,13 @@ y1sync health [--repair]           # find files on the player that will not play
 y1sync artists | albums            # names spelled twice
 y1sync formats                     # formats on the card, firmware, scan speed
 y1sync listening                   # what you play, from the player's log
+y1sync dupes <folder> [--apply]    # same song stored twice (dry run by default)
 y1sync undo [--apply]              # restore the last cleanup
 ```
+
+`dupes --apply` only removes the extra copies in the **safe** groups (same song, same album, the kept copy plays); the others are listed as "check first" and left alone. Add `--all` to clean every group. Removed files go to the undo folder.
+
+The tool only picks a volume that looks like a Y1 (a `Music`, `.rockbox` or `Y1_Themes` folder, or `.y1_library_cache.json`). To use a drive or `--to` folder without any of these, add `--allow-unmarked`. `plan` and `sync` apply the merges remembered by the app.
 
 Run `y1sync help` for all commands and options.
 

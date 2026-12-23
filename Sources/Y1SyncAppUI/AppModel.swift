@@ -479,7 +479,8 @@ final class AppModel {
                         self.progressLabel = Self.progressText(p, elapsed: elapsed)
                     }
                 }, cancel: { stop.isSet })
-                if !name.isEmpty {
+                // A stopped sync leaves the playlist as it was (same as PlanSync).
+                if !name.isEmpty, !r.cancelled {
                     try PlaylistWriter().write(name: name, tracks: selected, deviceRoot: root)
                 }
                 return .success(r)
@@ -516,7 +517,7 @@ final class AppModel {
             }
             if !r.failed.isEmpty { summary += " \(r.failed.count) failed." }
             if r.verified > 0 {
-                summary += " Every copied file was read back from the player and matched."
+                summary += " Every copied file was checked on the player (size, start and end)."
             }
             if !listNote.isEmpty { summary += " " + listNote }
             // Rescan so the plan reflects what is now on the player, then

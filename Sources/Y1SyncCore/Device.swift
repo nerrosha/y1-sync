@@ -26,6 +26,10 @@ public enum DeviceError: Error, CustomStringConvertible {
     case ambiguous([Device])
     case notWritable(URL)
     case insufficientSpace(needed: Int64, free: Int64)
+    /// Removable volumes were found, but none shows any sign of being a Y1.
+    case noPlayerFound([Device])
+    /// The chosen volume or folder shows no sign of being a Y1.
+    case notAPlayer(URL)
 
     public var description: String {
         switch self {
@@ -43,6 +47,19 @@ public enum DeviceError: Error, CustomStringConvertible {
             return """
             Not enough space: need \(ByteFormat.string(needed)), \
             \(ByteFormat.string(free)) free.
+            """
+        case .noPlayerFound(let devices):
+            let names = devices.map(\.name).joined(separator: ", ")
+            return """
+            No connected volume looks like a Y1 (\(names)): none has a Music, .rockbox \
+            or Y1_Themes folder or a .y1_library_cache.json file. Pass --device <name> \
+            --allow-unmarked if you are sure it is the player.
+            """
+        case .notAPlayer(let url):
+            return """
+            \(url.path) does not look like a Y1: it has no Music, .rockbox or Y1_Themes \
+            folder and no .y1_library_cache.json. Pass --allow-unmarked if you are sure \
+            it is the player.
             """
         }
     }
@@ -130,22 +147,44 @@ public struct DeviceFinder: Sendable {
     }
     #endif
 
+    /// True when `root` has something only a Y1 card has: a `Music` folder,
+    /// Rockbox, the player's own song list, or its themes folder.
+    public static func looksLikeY1(_ root: URL) -> Bool {
+        let fm = FileManager.default
+        return ["Music", ".rockbox", ".y1_library_cache.json", "Y1_Themes"].contains {
+            fm.fileExists(atPath: root.appendingPathComponent($0).path)
+        }
+    }
+
     /// Pick a single device, preferring one that has Rockbox installed.
-    public func resolve(preferredName: String?) throws -> Device {
-        let found = candidates()
+    ///
+    /// Only volumes that look like a Y1 (see `looksLikeY1`) are picked, so a
+    /// backup drive or camera card is never written to by accident. A volume
+    /// named with `preferredName` but showing no Y1 marker is refused unless
+    /// `allowUnmarked` is set.
+    public func resolve(preferredName: String?, allowUnmarked: Bool = false) throws -> Device {
+        try Self.resolve(preferredName: preferredName, from: candidates(),
+                         allowUnmarked: allowUnmarked, isMarked: { Self.looksLikeY1($0.url) })
+    }
+
+    static func resolve(preferredName: String?, from found: [Device], allowUnmarked: Bool,
+                        isMarked: (Device) -> Bool) throws -> Device {
         if let name = preferredName {
             guard let match = found.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
             else { throw DeviceError.noDeviceFound }
+            guard allowUnmarked || isMarked(match) else { throw DeviceError.notAPlayer(match.url) }
             return match
         }
 
         if found.isEmpty { throw DeviceError.noDeviceFound }
-        if found.count == 1 { return found[0] }
+        let players = allowUnmarked ? found : found.filter(isMarked)
+        if players.isEmpty { throw DeviceError.noPlayerFound(found) }
+        if players.count == 1 { return players[0] }
 
-        let rockboxed = found.filter(\.hasRockbox)
+        let rockboxed = players.filter(\.hasRockbox)
         if rockboxed.count == 1 { return rockboxed[0] }
 
-        throw DeviceError.ambiguous(found)
+        throw DeviceError.ambiguous(players)
     }
 }
 

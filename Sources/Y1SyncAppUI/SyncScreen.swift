@@ -248,7 +248,9 @@ struct SyncScreen: View {
         if report.replaced > 0 { text += ", replace \(report.replaced)" }
         text += " (\(ByteFormat.string(report.bytes))). "
         text += "\(report.unchanged) already there stay as they are. "
-        text += "Nothing on the player is deleted."
+        text += report.replaced > 0
+            ? "Replaced files are overwritten; nothing else on the player is deleted."
+            : "Nothing on the player is deleted."
         return text
     }
 
@@ -570,7 +572,9 @@ struct SyncScreen: View {
                 ? "Everything is already on the player"
                 : "Writes the playlist only — nothing to copy"
         }
-        return "Copies only what's missing. Nothing on the player is deleted."
+        return plan.actions.contains { $0.kind == .replace }
+            ? "Copies what's missing and overwrites the files marked to replace."
+            : "Copies only what's missing. Nothing on the player is deleted."
     }
 
     // MARK: - Folder input

@@ -186,8 +186,7 @@ public struct SyncEngine: Sendable {
                     }
                 }
 
-                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-                try fm.moveItem(at: tmp, to: dest)
+                try Self.putInPlace(tmp, at: dest)
 
                 if action.kind == .replace { result.replaced += 1 } else { result.copied += 1 }
                 result.verified += 1
@@ -217,6 +216,36 @@ public struct SyncEngine: Sendable {
 
         result.bytesCopied = bytes
         return result
+    }
+
+    /// Move the verified copy `tmp` to `dest`.
+    ///
+    /// When `dest` already exists (a replacement), the old file is first
+    /// renamed aside to a hidden `.y1sync-old-*` name in the same folder,
+    /// never deleted up front: if moving the new copy in fails, the old file
+    /// is put back; if the computer or the player dies mid-way, the old file
+    /// is still on the card under that name. Only once the new file is in
+    /// place is the old one removed — a replaced file is not kept for undo.
+    /// `move` is the rename used, replaceable in tests.
+    static func putInPlace(_ tmp: URL, at dest: URL,
+                           move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dest.path) else {
+            try move(tmp, dest)
+            return
+        }
+        let aside = dest.deletingLastPathComponent()
+            .appendingPathComponent(".y1sync-old-\(UUID().uuidString)")
+        try move(dest, aside)
+        do {
+            try move(tmp, dest)
+        } catch {
+            if !fm.fileExists(atPath: dest.path) {
+                try? fm.moveItem(at: aside, to: dest)   // put the old file back
+            }
+            throw error
+        }
+        try? fm.removeItem(at: aside)
     }
 
     struct CancelledError: Error {}

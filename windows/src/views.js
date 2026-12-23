@@ -87,7 +87,7 @@ function planSummary(p) {
   }
 
   if (p.stats.toCopy > 0) {
-    h += `<b>Will add ${plural(st.added, 'track')}${st.replaced ? `, replace ${st.replaced}` : ''} (${bytes(st.bytesToCopy)}). ${st.alreadyThere} already there stay as they are. Nothing on the player is deleted.</b>`;
+    h += `<b>Will add ${plural(st.added, 'track')}${st.replaced ? `, replace ${st.replaced}` : ''} (${bytes(st.bytesToCopy)}). ${st.alreadyThere} already there stay as they are. ${st.replaced ? 'Replaced files are overwritten; nothing else on the player is deleted.' : 'Nothing on the player is deleted.'}</b>`;
     h += `<details ${S.ui.showAlbums ? 'open' : ''} data-keep="showAlbums"><summary>By album (${p.report.length})</summary><div class="list" style="margin-top:6px">
       ${p.report.map((a) => `<div class="item"><span class="grow ellipsis">${esc(a.artist)} — ${esc(a.album)}</span>
         ${a.added ? tag(`+${a.added}`, 'good') : ''}${a.replaced ? tag(`replace ${a.replaced}`, 'warn') : ''}<span class="small soft" style="width:72px;text-align:right">${bytes(a.bytes)}</span></div>`).join('')}
@@ -121,7 +121,7 @@ function action() {
   } else {
     const n = p.stats.toCopy;
     primary = btn(`Sync ${n} ${n === 1 ? 'track' : 'tracks'}`, 'sync', { primary: true, disabled: busy() || (n === 0 && !S.settings.playlistName) || p.notEnoughSpace });
-    hint = p.notEnoughSpace ? 'Not enough free space on the player' : n === 0 ? 'Everything is already on the player' : 'Copies only what’s missing. Nothing on the player is deleted.';
+    hint = p.notEnoughSpace ? 'Not enough free space on the player' : n === 0 ? 'Everything is already on the player' : p.stats.replaced ? 'Copies what’s missing and overwrites the files marked to replace.' : 'Copies only what’s missing. Nothing on the player is deleted.';
   }
   return `<div class="stack" style="gap:8px">${primary}<div class="soft small">${esc(hint)}</div></div>`;
 }

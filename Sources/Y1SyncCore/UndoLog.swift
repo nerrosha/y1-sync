@@ -77,13 +77,23 @@ public final class UndoRecorder: @unchecked Sendable {
     /// covers the most recent operation, so whatever the previous session
     /// had quarantined is permanently discarded here — that is what actually
     /// frees the space a deletion promised, once you've moved on.
-    public func finish(label: String) {
+    ///
+    /// Returns false when the new log could not be written. The previous
+    /// session and its quarantine are then left untouched, and this run's
+    /// quarantined files stay in `.y1sync/trash/<session>` on the device.
+    @discardableResult
+    public func finish(label: String) -> Bool {
         lock.lock()
         let snapshot = entries
         lock.unlock()
-        guard !snapshot.isEmpty else { return }
-        UndoLog.replace(deviceRoot: deviceRoot,
-                        with: UndoSession(id: sessionID, date: Date(), label: label, entries: snapshot))
+        guard !snapshot.isEmpty else { return true }
+        do {
+            try UndoLog.replace(deviceRoot: deviceRoot,
+                                with: UndoSession(id: sessionID, date: Date(), label: label, entries: snapshot))
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -96,16 +106,34 @@ public enum UndoLog {
         deviceRoot.appendingPathComponent(".y1sync/trash")
     }
 
-    static func replace(deviceRoot: URL, with session: UndoSession) {
+    struct LogWriteError: Error, LocalizedError {
+        var errorDescription: String? { "the undo log on the player could not be saved" }
+    }
+
+    /// Make `session` the device's one undoable session.
+    ///
+    /// The new log is written (atomically) and read back first; only once it
+    /// is safely on the card is the previous session's quarantine discarded.
+    /// If the write fails, the error is thrown and the previous session —
+    /// log and backups — is left exactly as it was.
+    static func replace(deviceRoot: URL, with session: UndoSession) throws {
         let fm = FileManager.default
-        if let old = mostRecent(deviceRoot: deviceRoot) {
-            try? fm.removeItem(at: trashRoot(deviceRoot: deviceRoot).appendingPathComponent(old.id.uuidString))
+        let previous = mostRecent(deviceRoot: deviceRoot)
+        try write(session, deviceRoot: deviceRoot)
+        if let previous, previous.id != session.id {
+            try? fm.removeItem(at: trashRoot(deviceRoot: deviceRoot).appendingPathComponent(previous.id.uuidString))
         }
-        try? fm.createDirectory(at: logURL(deviceRoot: deviceRoot).deletingLastPathComponent(),
-                                withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(session) {
-            try? data.write(to: logURL(deviceRoot: deviceRoot))
-        }
+    }
+
+    /// Atomically write `session` as the log and confirm it reads back.
+    static func write(_ session: UndoSession, deviceRoot: URL) throws {
+        let url = logURL(deviceRoot: deviceRoot)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(session)
+        try data.write(to: url, options: .atomic)
+        guard let back = mostRecent(deviceRoot: deviceRoot), back.id == session.id,
+              back.entries == session.entries else { throw LogWriteError() }
     }
 
     /// The device's one undoable session, if any.
@@ -126,10 +154,16 @@ public enum UndoLog {
 
     /// Reverse the most recently recorded session and remove it from the
     /// log — this is single-level undo, so it cannot itself be undone.
+    ///
+    /// When some entries cannot be restored (say, their original place is
+    /// occupied again), only the restored ones leave the log: the failed ones
+    /// stay in the session, their quarantined files still in the trash
+    /// folder, so nothing is lost and undo can be tried again.
     @discardableResult
     public static func undoMostRecent(deviceRoot: URL) -> UndoOutcome? {
         guard let session = mostRecent(deviceRoot: deviceRoot) else { return nil }
         var outcome = UndoOutcome()
+        var remaining: [UndoEntry] = []
         let fm = FileManager.default
 
         func full(_ relative: String) -> URL {
@@ -139,15 +173,19 @@ public enum UndoLog {
         // Reverse in the opposite order actions were recorded, in case a
         // later action depended on an earlier one already having happened.
         for entry in session.entries.reversed() {
+            let failedBefore = outcome.failed.count
+            defer { if outcome.failed.count > failedBefore { remaining.append(entry) } }
             switch entry {
             case .moved(let from, let to):
                 let src = full(to), dst = full(from)
-                guard fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) else {
+                // A case-only rename: the old name "exists" because it is the same file.
+                let caseOnly = FATName.foldedKey(from) == FATName.foldedKey(to)
+                guard fm.fileExists(atPath: src.path), caseOnly || !fm.fileExists(atPath: dst.path) else {
                     outcome.failed.append(from); continue
                 }
                 do {
                     try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try fm.moveItem(at: src, to: dst)
+                    try fm.moveAllowingCaseChange(from: src, to: dst)
                     outcome.restored += 1
                 } catch { outcome.failed.append(from) }
 
@@ -180,8 +218,19 @@ public enum UndoLog {
             }
         }
 
-        try? fm.removeItem(at: logURL(deviceRoot: deviceRoot))
-        try? fm.removeItem(at: trashRoot(deviceRoot: deviceRoot).appendingPathComponent(session.id.uuidString))
+        if remaining.isEmpty {
+            try? fm.removeItem(at: logURL(deviceRoot: deviceRoot))
+            try? fm.removeItem(at: trashRoot(deviceRoot: deviceRoot).appendingPathComponent(session.id.uuidString))
+        } else {
+            // Keep only the failed entries, in their original order, and
+            // their backups. Restored quarantine entries were already moved
+            // out of the trash folder, so there is nothing else to remove.
+            // If even this write fails the old log stays, which is still
+            // safe: an entry that was restored simply fails on a retry.
+            var left = session
+            left.entries = remaining.reversed()
+            try? write(left, deviceRoot: deviceRoot)
+        }
         return outcome
     }
 

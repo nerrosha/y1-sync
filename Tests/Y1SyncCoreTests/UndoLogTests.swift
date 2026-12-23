@@ -109,6 +109,74 @@ final class UndoLogTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url.deletingLastPathComponent().appendingPathComponent("file.txt"),
                                    encoding: .utf8), "a different file now lives here",
                        "must not clobber what's there now")
+
+        // A failed undo must keep the backup and the session, so nothing is lost.
+        let session = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: device), "the session survives a failed undo")
+        XCTAssertEqual(session.entries.count, 1)
+        guard case .quarantined(let original, let name) = session.entries[0] else {
+            return XCTFail("the failed entry should still be listed")
+        }
+        XCTAssertEqual(original, "/Old/file.txt")
+        let backup = UndoLog.trashRoot(deviceRoot: device)
+            .appendingPathComponent(session.id.uuidString).appendingPathComponent(name)
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "quarantined copy",
+                       "the quarantined file is still in the trash folder")
+
+        // Once the spot is free again, undo can finish the job.
+        try FileManager.default.removeItem(at: url)
+        let retry = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(retry.restored, 1)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "quarantined copy")
+        XCTAssertNil(UndoLog.mostRecent(deviceRoot: device))
+    }
+
+    func testPartlyFailedUndoKeepsOnlyTheFailedEntries() throws {
+        let ok = try write("A/ok.txt", contents: "ok")
+        let blocked = try write("B/blocked.txt", contents: "backup")
+        let undo = UndoRecorder(deviceRoot: device)
+        undo.quarantine(ok, path: "/A/ok.txt")
+        undo.quarantine(blocked, path: "/B/blocked.txt")
+        undo.finish(label: "test")
+        _ = try write("B/blocked.txt", contents: "occupied")
+
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(outcome.restored, 1)
+        XCTAssertEqual(outcome.failed, ["/B/blocked.txt"])
+        XCTAssertEqual(try String(contentsOf: ok, encoding: .utf8), "ok")
+
+        let session = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: device))
+        XCTAssertEqual(session.entries.count, 1, "the restored entry leaves the log")
+        guard case .quarantined(let original, let name) = session.entries[0] else { return XCTFail() }
+        XCTAssertEqual(original, "/B/blocked.txt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: UndoLog.trashRoot(deviceRoot: device)
+            .appendingPathComponent(session.id.uuidString).appendingPathComponent(name).path))
+    }
+
+    func testFailedLogWriteKeepsThePreviousSession() throws {
+        let first = try write("first.txt", contents: "first")
+        let a = UndoRecorder(deviceRoot: device)
+        a.quarantine(first, path: "/first.txt")
+        XCTAssertTrue(a.finish(label: "first"))
+        let previous = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: device))
+
+        let second = try write("second.txt")
+        let b = UndoRecorder(deviceRoot: device)
+        XCTAssertTrue(b.quarantine(second, path: "/second.txt"))
+
+        // Make the log's folder read-only so the new log cannot be written.
+        let logDir = device.appendingPathComponent(".y1sync")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: logDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: logDir.path) }
+
+        XCTAssertFalse(b.finish(label: "second"), "a failed write is reported")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: logDir.path)
+
+        let current = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: device))
+        XCTAssertEqual(current.id, previous.id, "the previous session is still the undoable one")
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(outcome.restored, 1)
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "first",
+                       "the previous session's backup was not discarded")
     }
 
     // MARK: - Integration with DeviceTidy

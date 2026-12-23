@@ -20,6 +20,56 @@ final class SyncEngineTests: XCTestCase {
         try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 
+    // MARK: - Replacing a file on the player
+
+    func testReplacementSwapsInTheNewFileAndLeavesNothingBehind() throws {
+        let dir = tmp.appendingPathComponent("Music/A/B")
+        let dest = dir.appendingPathComponent("01 Song.mp3")
+        let new = dir.appendingPathComponent(".y1sync-new.part")
+        try makeFile(dest, bytes: 10)
+        try Data("new".utf8).write(to: new)
+
+        try SyncEngine.putInPlace(new, at: dest)
+
+        XCTAssertEqual(try Data(contentsOf: dest), Data("new".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["01 Song.mp3"],
+                       "no temporary or set-aside file is left")
+    }
+
+    func testFailedReplacementKeepsTheOldFile() throws {
+        let dir = tmp.appendingPathComponent("Music/A/B")
+        let dest = dir.appendingPathComponent("01 Song.mp3")
+        let new = dir.appendingPathComponent(".y1sync-new.part")
+        try makeFile(dest, bytes: 10)
+        try Data("new".utf8).write(to: new)
+
+        struct Boom: Error {}
+        // The old file moves aside fine, then moving the new copy in fails.
+        XCTAssertThrowsError(try SyncEngine.putInPlace(new, at: dest) { from, to in
+            if from == new { throw Boom() }
+            try FileManager.default.moveItem(at: from, to: to)
+        })
+
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10),
+                       "the old file is back in place, never deleted")
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        XCTAssertEqual(names, ["01 Song.mp3", ".y1sync-new.part"], "no set-aside copy is left over")
+    }
+
+    func testSyncReplacingAFileKeepsTheOldOneIfTheCopyFails() throws {
+        // A replace whose source has vanished must leave the player's file alone.
+        let root = tmp.appendingPathComponent("device")
+        let dest = root.appendingPathComponent("Music/A/B/01 Song.mp3")
+        try makeFile(dest, bytes: 10)
+        let missing = tmp.appendingPathComponent("library/gone.mp3")
+        let track = Track(sourceURL: missing, title: "Song", artist: "A", album: "B", trackNumber: 1, fileSize: 10)
+        let plan = SyncPlan(actions: [SyncAction(kind: .replace, track: track, devicePath: "/Music/A/B/01 Song.mp3")])
+
+        let result = try SyncEngine(artworkOptimizer: nil).execute(plan: plan, deviceRoot: root)
+        XCTAssertEqual(result.failed.count, 1)
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10))
+    }
+
     /// Regression: NSTemporaryDirectory() on macOS lives under /var, a symlink
     /// to /private/var. Comparing an unresolved root against resolved
     /// enumerator paths made every device file invisible, so each sync

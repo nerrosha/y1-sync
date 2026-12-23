@@ -13,7 +13,7 @@ func printUsage() {
       y1sync devices
       y1sync scan  <library-folder>
       y1sync check <library-folder>
-      y1sync dupes <library-folder> [--apply]
+      y1sync dupes <library-folder> [--apply [--all]]
       y1sync tidy   [--device <name>] [--to <path>] [--apply]
       y1sync enrich [--device <name>] [--to <path>] [--lyrics] [--fetch-covers]
       y1sync plan  <library-folder> [--device <name>] [--to <path>]
@@ -34,7 +34,11 @@ func printUsage() {
       scan      Read tags from a library folder and show what was found.
       check     Find broken files, oversized cover art and tagging problems.
       dupes     Find the same song stored more than once. Shows a plan unless
-                --apply is given, same as tidy.
+                --apply is given, same as tidy. --apply only cleans the safe
+                groups (same song on the same album, nothing lost by keeping
+                the best copy); the others are listed for you to check.
+                --apply --all removes the extra copies in every group.
+                Removed files go to the undo quarantine (see undo).
       tidy      Rename files already on the player into one consistent layout,
                 remove macOS junk, and clear pre-tidy folders left holding
                 only a stray cover/log once their tracks have moved out
@@ -87,6 +91,16 @@ func printUsage() {
       --fetch-covers     Find missing album art on the Cover Art Archive and
                          embed it. Only albums with no art are looked up.
 
+      --all              With dupes --apply: also clean groups that are not
+                         marked safe (different albums, versions, formats).
+      --allow-unmarked   Use a volume or --to folder that has no sign of being
+                         a Y1 (no Music, .rockbox or Y1_Themes folder, no
+                         .y1_library_cache.json). Without it such targets are
+                         refused, so the wrong drive is never written to.
+
+    plan and sync apply the merges you made in the app (remembered merges), so
+    old spellings are not copied back.
+
     --lyrics and --fetch-covers send artist, album and track names to LRCLIB and
     MusicBrainz to look them up. Both are free and need no account.
 
@@ -110,6 +124,8 @@ struct Args {
     var fetchLyrics = false
     var fetchCovers = false
     var apply = false
+    var all = false
+    var allowUnmarked = false
     var forget = false
     var library: String?
     var repair = false
@@ -137,6 +153,8 @@ struct Args {
             case "--lyrics": fetchLyrics = true; i += 1
             case "--fetch-covers": fetchCovers = true; i += 1
             case "--apply": apply = true; i += 1
+            case "--all": all = true; i += 1
+            case "--allow-unmarked": allowUnmarked = true; i += 1
             case "--forget": forget = true; i += 1
             case "--library": library = rest[safe: i + 1]; i += 2
             case "--repair": repair = true; i += 1
@@ -167,10 +185,14 @@ func resolveTarget(_ args: Args) -> URL {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue
         else { fail("\(url.path) is not a folder") }
+        guard args.allowUnmarked || DeviceFinder.looksLikeY1(url) else {
+            fail(DeviceError.notAPlayer(url).description)
+        }
         return url
     }
     do {
-        let device = try DeviceFinder().resolve(preferredName: args.device)
+        let device = try DeviceFinder().resolve(preferredName: args.device,
+                                                allowUnmarked: args.allowUnmarked)
         print("Device: \(device.name) — \(ByteFormat.string(device.freeBytes)) free"
               + (device.hasRockbox ? " (Rockbox installed)" : ""))
         return device.url
@@ -188,7 +210,7 @@ func libraryFolder(_ args: Args) -> URL {
 
 /// Scan, health-check and tidy the library. Shared by check / plan / sync so
 /// they always agree about what is broken.
-func prepareLibrary(_ args: Args, root: URL) async
+func prepareLibrary(_ args: Args, root: URL, mergeRules: [MergeRule] = []) async
     -> (good: [Track], reports: [TrackReport], albums: [AlbumReport]) {
 
     let tracks = await LibraryScanner().scan(root: root)
@@ -196,14 +218,18 @@ func prepareLibrary(_ args: Args, root: URL) async
 
     let health = TrackHealth(maxEmbeddedArtPixels: args.maxArt)
     let reports = await health.checkAll(tracks)
-    let good = args.copyBroken ? tracks : reports.filter(\.isPlayable).map(\.track)
+    // Remembered merges apply here too (as in the app), so the plan matches the
+    // player and the old spellings are not copied back.
+    let good = MergeRules.apply(mergeRules,
+                                to: args.copyBroken ? tracks : reports.filter(\.isPlayable).map(\.track))
+    let ruled = Dictionary(good.map { ($0.sourceURL, $0) }, uniquingKeysWith: { a, _ in a })
 
     // An album counts as having artwork if any of its tracks carries embedded
     // art — that is where stock Innioasis firmware reads it from.
     var withArt: Set<String> = []
     for r in reports where r.hasEmbeddedArt {
-        withArt.insert(FATName.foldedKey(
-            "\(r.track.effectiveAlbumArtist)/\(r.track.effectiveAlbum)"))
+        let t = ruled[r.track.sourceURL] ?? r.track
+        withArt.insert(FATName.foldedKey("\(t.effectiveAlbumArtist)/\(t.effectiveAlbum)"))
     }
 
     let audit = LibraryAudit()
@@ -312,15 +338,20 @@ case "dupes":
     var freed: Int64 = 0
     var failed = 0
     let undo = UndoRecorder(deviceRoot: root)
+    // Only groups that are safe to clean without asking are touched, unless --all.
+    let skipped = DuplicateGroup.partitionForCleanup(groups, deviceRoot: root, includeUnsafe: args.all).skipped
+    let skippedIDs = Set(skipped.map(\.id))
 
     for g in groups {
         let keeper = g.recommendedKeeper(onDeviceRoot: root)
-        print("\(g.tracks[0].effectiveArtist) — \(g.tracks[0].effectiveTitle)")
+        let willClean = !skippedIDs.contains(g.id)
+        print("\(g.tracks[0].effectiveArtist) — \(g.tracks[0].effectiveTitle)"
+              + (willClean ? "" : "   [check first — not removed without --all]"))
         for t in g.tracks.sorted(by: { $0.fileSize > $1.fileSize }) {
             let isKeeper = t.sourceURL == keeper?.sourceURL
-            let mark = isKeeper ? "keep  " : "remove"
+            let mark = isKeeper ? "keep  " : (willClean ? "remove" : "extra ")
             print("  \(mark) [\(t.fileExtension), \(ByteFormat.string(t.fileSize))] \(t.sourceURL.path)")
-            if args.apply, !isKeeper {
+            if args.apply, willClean, !isKeeper {
                 let relativePath = SyncEngine().devicePath(of: t.sourceURL, root: root)
                 if undo.quarantine(t.sourceURL, path: relativePath) {
                     removed += 1
@@ -334,13 +365,20 @@ case "dupes":
         print("")
     }
 
+    if !skipped.isEmpty {
+        print("\(skipped.count) group(s) marked \"check first\" (different albums, or the copy kept "
+              + "would not play) are left alone. Pass --apply --all to clean them too.")
+    }
     if args.apply {
-        undo.finish(label: "remove duplicates")
+        if !undo.finish(label: "remove duplicates") {
+            print("warning: the undo log could not be saved; removed files are kept in "
+                  + "\(root.path)/.y1sync/trash.")
+        }
         print("Removed \(removed) file(s), freed \(ByteFormat.string(freed))."
               + (failed > 0 ? " \(failed) failed." : "")
               + (removed > 0 ? " Run 'y1sync undo' if this was a mistake." : ""))
     } else {
-        print("Nothing was deleted. Re-run with --apply to remove the flagged duplicates.")
+        print("Nothing was deleted. Re-run with --apply to remove the duplicates in the safe groups.")
     }
 
 case "tidy":
@@ -449,7 +487,9 @@ case "enrich":
 case "plan", "sync":
     let root = libraryFolder(args)
     let target = resolveTarget(args)
-    let (tracks, reports, albums) = await prepareLibrary(args, root: root)
+    let rules = RememberedMerges.load()
+    if !rules.isEmpty { print("Applying \(rules.count) remembered merge(s) from the app.") }
+    let (tracks, reports, albums) = await prepareLibrary(args, root: root, mergeRules: rules)
 
     let engine = SyncEngine(
         artworkOptimizer: args.keepArt ? nil : ArtworkOptimizer(maxDimension: args.maxArt))
