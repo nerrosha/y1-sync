@@ -2,7 +2,7 @@ Y1 Sync app icon — "Groove Puff"
 
 AppIcon.svg        The master artwork, exact source geometry (viewBox 0 0 256 256):
                    sky-blue squircle #7CC6F2, black cloud, white eyes centred on the cloud
-                   (slight -6 deg slant), white music note floating above the cloud.
+                   (slight -6 deg slant), white music note tucked half onto the cloud (Option B).
                    It fills 240/256 (94 %) of the canvas.
 AppIcon-macos.svg  The same artwork wrapped in
                    translate(18.1333 18.1333) scale(0.858333)
@@ -24,8 +24,9 @@ AppIcon.icon       Icon Composer document (macOS 26+): cloud.svg, eyes.svg and n
                      default  sky #7CC6F2 fill, black cloud, white eyes and note
                      dark     charcoal #12151B fill, sky-blue cloud, white eyes and note
                      tinted   white cloud and note, black eyes (the system tints them)
-                   The note sits fully off the cloud, so it never has to contrast with
-                   both the cloud and the background at once.
+                   The note is tucked half onto the cloud (Option B): it straddles the
+                   cloud edge, so it has to contrast with both the cloud and the
+                   background at once.
                    build-app.sh compiles it with `xcrun actool` into Assets.car and sets
                    CFBundleIconName; without actool the app falls back to AppIcon.icns.
                    Preview any appearance without Xcode's UI:

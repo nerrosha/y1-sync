@@ -281,16 +281,18 @@ struct MascotMark: View {
                 eyes.fill(Path(ellipseIn: CGRect(x: cx - 12.5, y: 115, width: 25, height: 42)), with: .color(detail))
             }
 
-            // The note floats above the cloud, so it never sits half on it.
+            // The note is tucked half onto the cloud (Option B, matching the app icon).
+            var note = context
+            note.translateBy(x: -18, y: 30)
             var stem = Path()
             stem.move(to: CGPoint(x: 188, y: 60))
             stem.addLine(to: CGPoint(x: 188, y: 32))
             stem.addLine(to: CGPoint(x: 210, y: 26))
             stem.addLine(to: CGPoint(x: 210, y: 54))
-            context.stroke(stem, with: .color(detail),
-                           style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+            note.stroke(stem, with: .color(detail),
+                        style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
             for (cx, cy) in [(182.0, 62.0), (204.0, 56.0)] {
-                var head = context
+                var head = note
                 head.translateBy(x: cx, y: cy)
                 head.rotate(by: .degrees(-20))
                 head.fill(Path(ellipseIn: CGRect(x: -9, y: -7, width: 18, height: 14)), with: .color(detail))
