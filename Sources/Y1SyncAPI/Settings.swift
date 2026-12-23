@@ -19,6 +19,29 @@ struct Settings: Codable, Equatable {
     var removeJunk = true
 }
 
+/// The merges the user made in the app, for the command-line tool, so a CLI
+/// plan or sync does not copy the old spellings back either.
+public enum RememberedMerges {
+    /// Rules from the window's settings file (`dataDirectory`, default the
+    /// app's data folder) plus, on macOS, the Mac app's own preferences.
+    /// Reading never creates or changes anything.
+    public static func load(dataDirectory: URL? = nil, includeMacApp: Bool = true) -> [MergeRule] {
+        let file = (dataDirectory ?? SettingsStore.defaultDirectory()).appendingPathComponent("settings.json")
+        var rules: [MergeRule] = []
+        if let data = try? Data(contentsOf: file),
+           let settings = try? JSONDecoder().decode(Settings.self, from: data) {
+            rules = settings.mergeRules
+        }
+        #if os(macOS)
+        if includeMacApp, let data = UserDefaults(suiteName: "local.y1sync")?.data(forKey: "mergeRules"),
+           let mac = try? JSONDecoder().decode([MergeRule].self, from: data) {
+            rules = MergeRules.adding(mac, to: rules)
+        }
+        #endif
+        return rules
+    }
+}
+
 final class SettingsStore: @unchecked Sendable {
     let url: URL
     private let lock = NSLock()

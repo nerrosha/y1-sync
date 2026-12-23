@@ -212,7 +212,7 @@ extension API {
         summary += " — \(ByteFormat.string(result.bytesCopied)) written."
         if result.artworkShrunk > 0 { summary += " Resized art on \(result.artworkShrunk) file(s)." }
         if !result.failed.isEmpty { summary += " \(result.failed.count) failed." }
-        if result.verified > 0 { summary += " Every copied file was read back from the player and matched." }
+        if result.verified > 0 { summary += " Every copied file was checked on the player (size, start and end)." }
         if !listNote.isEmpty { summary += " " + listNote }
 
         return [

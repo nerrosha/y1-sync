@@ -56,7 +56,9 @@ public struct SyncReport: Sendable {
     public var text: String {
         var lines = ["Y1 Sync — what would change", ""]
         lines.append("Add \(added) track(s), replace \(replaced), \(ByteFormat.string(bytes)) to write; "
-                     + "\(unchanged) already on the player. Nothing is deleted.")
+                     + "\(unchanged) already on the player. "
+                     + (replaced > 0 ? "A replaced file is swapped only once the new copy is checked; the old version is backed up on the player and Undo restores it. Nothing is deleted."
+                                     : "Nothing is deleted."))
         lines.append("")
         for a in albums {
             var line = "\(a.artist) — \(a.album): "
@@ -96,7 +98,9 @@ public struct TidyPreview: Sendable {
             guard case .move(let to) = m.kind else { continue }
             let key = FATName.foldedKey(to)
             let full = deviceRoot.appendingPathComponent(to.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
-            let taken = fm.fileExists(atPath: full.path) || !seen.insert(key).inserted
+            // A case-only rename "finds" its own file; tidy handles that.
+            let caseOnly = FATName.foldedKey(m.path) == key
+            let taken = (!caseOnly && fm.fileExists(atPath: full.path)) || !seen.insert(key).inserted
             if taken { blocked.append(m) }
 
             let f = (m.path as NSString).deletingLastPathComponent

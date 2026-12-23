@@ -44,7 +44,8 @@ struct ResultsView: View {
         PixelBox(title: "Copied") {
             Text(countLabel(changes.count, "file")).font(.pixel(13)).lineLimit(1)
             if improvedCount > 0 {
-                Tag(text: "\(improvedCount) improved", kind: .good)
+                DoodleView(doodle: .sparkle, size: 16)
+                Sticker(text: "\(improvedCount) improved", tone: .lime, tilt: -3)
             }
         } content: {
             ScrollViewReader { proxy in

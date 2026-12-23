@@ -2,11 +2,24 @@ import SwiftUI
 import AppKit
 import Y1SyncCore
 
-/// Operations on the player itself: tidy names, clear junk, add lyrics and art,
-/// build smart playlists.
+/// What is on the player, off one scan. Two tabs use it:
+/// - Listening: the play log, top artists and albums, and Free up space.
+/// - Player: Fix (tidy, merges, broken files, formats), Dupes and Extras
+///   (lyrics, covers, smart playlists) behind one segmented switcher.
 struct DeviceView: View {
     @Bindable var model: DeviceModel
     let device: Device?
+    let mode: Mode
+
+    enum Mode: Hashable { case listening, player }
+    enum Section: Hashable { case fix, dupes, extras }
+
+    init(model: DeviceModel, device: Device?, mode: Mode = .player, section: Section = .fix) {
+        _model = Bindable(model)
+        self.device = device
+        self.mode = mode
+        _section = State(initialValue: section)
+    }
 
     @State private var confirmTidy = false
     @State private var confirmForget = false
@@ -23,10 +36,9 @@ struct DeviceView: View {
     @AppStorage("playlistsTempo") private var wantTempoPlaylists = true
     @AppStorage("playlistsGenre") private var wantGenrePlaylists = true
 
-    @State private var section: Section = .fix
+    @State private var section: Section
     @Environment(\.palette) private var p
 
-    private enum Section: Hashable { case fix, listening, extras }
     @State private var freeTargetGB = 20
     @State private var confirmFree = false
 
@@ -37,14 +49,22 @@ struct DeviceView: View {
             + ((model.playerList?.isInSync ?? true) ? 0 : 1)
     }
 
+    /// No scanned plan and no undo banner: the empty card fills the pane and
+    /// centres like the other tabs, with the header laid over the top.
+    private var emptyPane: Bool {
+        !(model.hasScanned && model.tidyPlan != nil) && model.undoSession == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Pixel.gap) {
-            header
+            if !emptyPane {
+                header
+            }
 
             if let session = model.undoSession {
                 UndoBanner(
                     title: "You can undo the last \(session.label) (\(countLabel(session.entries.count, "change"))).",
-                    detail: "Only the latest operation can be undone; the next one replaces it.",
+                    detail: "Only the latest clean-up can be undone; the next one replaces it. A sync adds its replaced files to it.",
                     onUndo: {
                         Task {
                             let outcome = await model.undoLastOperation()
@@ -61,47 +81,72 @@ struct DeviceView: View {
             }
 
             if model.hasScanned, let plan = model.tidyPlan {
-                PixelTabBar(tabs: [PixelTab(id: Section.fix, title: "Fix", badge: issueCount(plan)),
-                                   PixelTab(id: Section.listening, title: "Listening"),
-                                   PixelTab(id: Section.extras, title: "Extras")],
-                            selection: $section, shortcuts: false)
-                ScrollView {
-                    VStack(spacing: Pixel.gap) {
-                        switch section {
-                        case .fix:
-                            tidySection(plan)
-                            songListSection
-                            similarArtistsSection
-                            similarAlbumsSection
-                            mergeRulesSection
-                            healthSection
-                            formatsSection
-                        case .listening:
-                            listeningSections
-                        case .extras:
-                            enrichSection
-                            smartPlaylistsSection
+                switch mode {
+                case .listening:
+                    if let stats = model.stats, stats.plays > 0 {
+                        scrolling { listeningSections(stats) }
+                    } else {
+                        EmptyState(title: "No plays logged yet",
+                                   message: noPlaysMessage,
+                                   art: .headphones, flanks: (.quarterNote, .quarterNote))
+                    }
+                case .player:
+                    PixelTabBar(tabs: [PixelTab(id: Section.fix, title: "Fix", badge: issueCount(plan)),
+                                       PixelTab(id: Section.dupes, title: "Dupes",
+                                                badge: model.duplicates.isEmpty ? nil : model.duplicates.count),
+                                       PixelTab(id: Section.extras, title: "Extras")],
+                                selection: $section, shortcuts: false)
+                    if section == .dupes {
+                        // Has its own list, footer and empty card.
+                        DuplicatesView(model: model)
+                    } else {
+                        scrolling {
+                            if section == .fix {
+                                tidySection(plan)
+                                songListSection
+                                similarArtistsSection
+                                similarAlbumsSection
+                                mergeRulesSection
+                                healthSection
+                                formatsSection
+                            } else {
+                                enrichSection
+                                smartPlaylistsSection
+                            }
                         }
                     }
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 4)
                 }
             } else if device == nil {
-                EmptyState(title: "No player",
-                           message: Wording.noPlayer + ". It shows up here by itself.")
+                EmptyState(title: Wording.connectHeading,
+                           message: mode == .listening
+                               ? "Plug in the player to see what you listen to most, and what you never play."
+                               : Wording.connectPlayer,
+                           art: emptyArt, flanks: emptyFlanks)
             } else if model.isBusy {
                 EmptyState(title: "Reading the player…",
                            message: "Reading every file's tags takes a minute on a full card. "
-                               + "Nothing is changed.")
+                               + "Nothing is changed.",
+                           art: emptyArt)
             } else {
                 EmptyState(title: "Nothing scanned yet",
-                           message: "Reads what is already on it — nothing is changed until you "
-                               + "confirm. Then tidy names, clear junk, add lyrics and covers.")
+                           message: mode == .listening
+                               ? "Scan the player to read its own play log: top artists and albums, "
+                                   + "and the albums you never play, ready to free up space."
+                               : "Reads what is already on it — nothing is changed until you "
+                                   + "confirm. Then tidy names, find duplicates, add lyrics and covers.",
+                           art: emptyArt, flanks: emptyFlanks)
             }
 
-            Spacer(minLength: 0)
-            resultLine
+            if !emptyPane {
+                Spacer(minLength: 0)
+                resultLine
+            }
+        }
+        .overlay(alignment: .top) {
+            if emptyPane { header }
+        }
+        .overlay(alignment: .bottom) {
+            if emptyPane { resultLine }
         }
         // The confirm overlay only blocks clicks; this also stops ⌘R/⌘Z and Tab focus
         // from reaching the controls behind it (a rescan would swap the plan under it).
@@ -180,6 +225,29 @@ struct DeviceView: View {
         .onChange(of: model.removeJunk) { AppSettings.removeJunk = model.removeJunk }
     }
 
+    /// Each tab its own drawing: headphones on Listening, a scan on Player.
+    private var emptyArt: EmptyArt { mode == .listening ? .headphones : .scan }
+    private var emptyFlanks: (Doodle, Doodle) {
+        mode == .listening ? (.quarterNote, .sparkle) : (.clickWheel, .sparkle)
+    }
+
+    private var noPlaysMessage: String {
+        let firmware = device.map { Firmware.detect(deviceRoot: $0.url) }
+        return "The player keeps a log of what you play (.scrobbler.log), but it is empty or missing. "
+            + "Listen to some music and scan again."
+            + (firmware == .rockbox ? " On Rockbox, switch the scrobbler on in its settings first." : "")
+            + (firmware == .stock ? " The stock firmware may not write this log." : "")
+    }
+
+    private func scrolling<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        ScrollView {
+            VStack(spacing: Pixel.gap) { content() }
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+        }
+    }
+
     private var tidyMessage: String {
         guard let plan = model.tidyPlan else { return "" }
         return "Rename \(countLabel(plan.moves.count, "file"))? Files are moved, never overwritten — any "
@@ -192,7 +260,7 @@ struct DeviceView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Text("Device")
+            Text(mode == .listening ? "Listening" : "Player")
                 .font(.pixel(18, bold: true))
                 .lineLimit(1)
                 .fixedSize()
@@ -200,11 +268,13 @@ struct DeviceView: View {
             if model.hasScanned {
                 Tag(text: countLabel(model.tracks.count, "track"))
             }
-            Text(device?.displayLabel ?? "No player")
-                .font(.system(size: 13))
-                .foregroundStyle(p.inkSoft)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let device {
+                Text(device.displayLabel)
+                    .font(.system(size: 13))
+                    .foregroundStyle(p.inkSoft)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             Spacer()
             Button {
                 guard let device else { return }
@@ -425,23 +495,12 @@ struct DeviceView: View {
     // MARK: - Listening
 
     @ViewBuilder
-    private var listeningSections: some View {
-        if let stats = model.stats, stats.plays > 0 {
-            statsBox(stats)
-            rankBox("Most played artists", stats.topArtists.prefix(10).map { ($0.name, "", $0.plays) })
-            rankBox("Most played albums", stats.topAlbums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
-            freeUpBox(stats)
-        } else {
-            PixelBox(title: "Listening") {
-                Text("The player keeps a log of what you play (`.scrobbler.log`), but it is empty or missing. "
-                     + "Listen to some music and scan again."
-                     + (device.map { Firmware.detect(deviceRoot: $0.url) } == .rockbox
-                        ? " On Rockbox, switch the scrobbler on in its settings first." : "")
-                     + (device.map { Firmware.detect(deviceRoot: $0.url) } == .stock
-                        ? " The stock firmware may not write this log." : ""))
-                    .font(.system(size: 13)).foregroundStyle(p.inkSoft)
-            }
-        }
+    private func listeningSections(_ stats: ListeningStats) -> some View {
+        statsBox(stats)
+        // Free up space is the part you act on, so it comes before the charts.
+        freeUpBox(stats)
+        rankBox("Most played artists", stats.topArtists.prefix(10).map { ($0.name, "", $0.plays) })
+        rankBox("Most played albums", stats.topAlbums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
     }
 
     private func statsBox(_ stats: ListeningStats) -> some View {
@@ -511,20 +570,31 @@ struct DeviceView: View {
                 Spacer(minLength: 0)
             }
 
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(shown) { a in
                     let on = model.removalPicks.contains(a.id)
-                    PixelCheckbox(state: on ? .on : .off, label: "\(a.artist) — \(a.title)") {
-                        if on { model.removalPicks.remove(a.id) } else { model.removalPicks.insert(a.id) }
-                    }
-                    .overlay(alignment: .trailing) {
-                        Text(a.plays == 0 ? "never played" : "\(a.plays) plays · " + (a.lastPlayed.map { df.string(from: $0) } ?? ""))
+                    // Real columns, not overlays: the name gives way (truncating
+                    // at the tail) and the plays and size keep fixed widths, so
+                    // nothing ever runs under anything else.
+                    HStack(spacing: 0) {
+                        PixelCheckbox(state: on ? .on : .off,
+                                      label: FreeUpFormat.albumLabel(artist: a.artist, title: a.title)) {
+                            if on { model.removalPicks.remove(a.id) } else { model.removalPicks.insert(a.id) }
+                        }
+                        .truncationMode(.tail)
+                        .layoutPriority(-1)
+                        .help(FreeUpFormat.albumLabel(artist: a.artist, title: a.title))
+                        Spacer(minLength: 8)
+                        Text(FreeUpFormat.plays(a.plays, lastPlayed: a.lastPlayed, dateText: df.string(from:)))
                             .font(.system(size: 12)).foregroundStyle(a.plays == 0 ? p.warn : p.inkSoft)
-                            .padding(.trailing, 90)
+                            .lineLimit(1).truncationMode(.tail)
+                            .frame(width: FreeUpFormat.playsColumnWidth, alignment: .trailing)
+                        Text(ByteFormat.string(a.bytes))
+                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(p.inkSoft)
+                            .lineLimit(1)
+                            .frame(width: FreeUpFormat.sizeColumnWidth, alignment: .trailing)
                     }
-                    .overlay(alignment: .trailing) {
-                        Text(ByteFormat.string(a.bytes)).font(.system(size: 12)).foregroundStyle(p.inkSoft)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if stats.albums.count > shown.count {
                     Text("… and \(stats.albums.count - shown.count) more albums, played more")
@@ -554,6 +624,12 @@ struct DeviceView: View {
     private var mergeRulesSection: some View {
         if !model.mergeRules.isEmpty || !model.suggestedRules.isEmpty {
             PixelBox(title: "Remembered merges") {
+                // Headline only when nothing needs attention: never next to the
+                // "spells … differently" warning or the undo banner's sticker.
+                if !model.mergeRules.isEmpty, model.suggestedRules.isEmpty, model.undoSession == nil {
+                    Sticker(text: "Merged", tone: .pink, tilt: 3)
+                }
+            } content: {
                 Text("Your merges are repeated on every sync: files are renamed as they are copied, "
                      + "so the old spellings in your library do not come back. The library itself is "
                      + "never changed.")
@@ -818,7 +894,7 @@ struct DeviceView_Previews: PreviewProvider {
     static var previews: some View {
         Group {
             planReady.previewDisplayName("Plan ready")
-            DeviceView(model: DeviceModel(), device: nil)
+            DeviceView(model: DeviceModel(), device: nil, mode: .listening)
                 .previewDisplayName("No player connected")
         }
         .padding(20)

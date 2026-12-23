@@ -18,7 +18,10 @@ struct DuplicatesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Pixel.gap) {
-            header
+            // No header over the empty card, as on the other tabs.
+            if !model.duplicates.isEmpty {
+                header
+            }
 
             if model.duplicates.isEmpty {
                 if let outcome {
@@ -27,7 +30,8 @@ struct DuplicatesView: View {
                 EmptyState(title: model.hasScanned ? "No duplicates" : "Nothing scanned yet",
                            message: model.hasScanned
                                ? "Every song on the player is stored once."
-                               : "Scan the player on the Device tab to look for duplicates.")
+                               : "Scan the player to look for songs stored twice.",
+                           art: .twins, flanks: (.sparkle, .sparkle))
             } else {
                 autoCleanBox
                 ScrollView {
@@ -41,7 +45,7 @@ struct DuplicatesView: View {
                 footer
             }
         }
-        // As on the Device tab: keep Tab focus and keys from changing the
+        // As on Fix: keep Tab focus and keys from changing the
         // selection behind the open confirmation.
         .disabled(confirmDelete)
         .foregroundStyle(p.ink)
@@ -49,12 +53,12 @@ struct DuplicatesView: View {
                       title: "Remove extra copies",
                       message: "Keeps the copy marked keep in each of "
                           + "\(countLabel(model.selectedDuplicates.count, "group")). The others move to a hidden quarantine folder on the player — "
-                          + "you can undo this from the Device tab until the next tidy or cleanup.",
+                          + "you can undo this from the Player tab until the next tidy or cleanup.",
                       confirmTitle: "Remove") {
             UISound.confirm.play()
             Task {
                 let r = await model.deleteSelectedDuplicates()
-                let text = "Removed \(countLabel(r.removed, "file")) (\(ByteFormat.string(r.freed))). Undo is on the Device tab."
+                let text = "Removed \(countLabel(r.removed, "file")) (\(ByteFormat.string(r.freed))). Undo is at the top of the Player tab."
                     + (r.failed > 0 ? " \(r.failed) could not be removed." : "")
                 outcome = (text, r.failed == 0 ? .good : (r.removed == 0 ? .bad : .warn))
                 (r.failed > 0 ? UISound.error : UISound.success).play()

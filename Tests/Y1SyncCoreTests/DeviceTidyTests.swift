@@ -286,4 +286,207 @@ final class ChangeReportTests: XCTestCase {
         XCTAssertEqual(pv.folders.first?.count, 2)
         XCTAssertEqual(pv.folders.first?.blocked, 1)
     }
+
+}
+
+// Safety regressions: tidy must never take tracks, the undo store, or playlists with it.
+extension DeviceTidyTests {
+    // MARK: - Parent folder is never a "leftover"
+
+    private func assertMovingDownKeepsParent(from relative: String, title: String, n: Int?,
+                                             parent: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let url = try write(relative)
+        try "log".write(to: device.appendingPathComponent(parent).appendingPathComponent("notes.txt"),
+                        atomically: true, encoding: .utf8)
+        let t = track(at: url, title: title, artist: "Artist", album: "Album", n: n)
+
+        let tidy = DeviceTidy()
+        let plan = tidy.plan(deviceRoot: device, tracks: [t])
+        XCTAssertEqual(plan.moves.count, 1, file: file, line: line)
+        XCTAssertTrue(plan.leftoverFolders.isEmpty, "a parent of the destination is not a leftover",
+                      file: file, line: line)
+        guard case .move(let to) = plan.moves[0].kind else { return XCTFail(file: file, line: line) }
+
+        let result = tidy.apply(plan, deviceRoot: device)
+        XCTAssertEqual(result.moved, 1, file: file, line: line)
+        XCTAssertEqual(result.leftoverFoldersRemoved, 0, file: file, line: line)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: device.appendingPathComponent(to).path),
+                      "the track survives at its new place", file: file, line: line)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: device.appendingPathComponent(parent).appendingPathComponent("notes.txt").path),
+            "the parent folder stays intact", file: file, line: line)
+        XCTAssertNil(UndoLog.mostRecent(deviceRoot: device)?.entries.first {
+            if case .quarantined = $0 { return true } else { return false }
+        }, "nothing was quarantined", file: file, line: line)
+    }
+
+    func testFlatTrackMovingIntoArtistAlbumKeepsMusicFolder() throws {
+        try assertMovingDownKeepsParent(from: "Music/01 Song.mp3", title: "Song", n: 1, parent: "Music")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: device.appendingPathComponent("Music/Artist/Album/01 Song.mp3").path))
+    }
+
+    func testArtistFolderTrackMovingIntoAlbumKeepsArtistFolder() throws {
+        try assertMovingDownKeepsParent(from: "Music/Artist/song.mp3", title: "song", n: nil,
+                                        parent: "Music/Artist")
+    }
+
+    func testApplyRefusesAHandMadeLeftoverThatIsAnAncestorOfItsDestination() throws {
+        let kept = try write("Music/Artist/Album/01 Song.mp3")
+        let plan = TidyPlan(leftoverFolders: [
+            TidyAction(path: "/Music/Artist", kind: .leftoverFolder(destinationAlbum: "/Music/Artist/Album"), bytes: 0),
+            TidyAction(path: "/Music/Artist/Album", kind: .leftoverFolder(destinationAlbum: "/music/artist/album"), bytes: 0),
+        ])
+        let result = DeviceTidy().apply(plan, deviceRoot: device)
+        XCTAssertEqual(result.leftoverFoldersRemoved, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    // MARK: - Case-only renames
+
+    func testCaseOnlyRenameGoesThroughATemporaryName() throws {
+        let url = try write("Music/A/B/01 song.mp3")
+        let plan = TidyPlan(moves: [
+            TidyAction(path: "/Music/A/B/01 song.mp3", kind: .move(to: "/Music/A/B/01 Song.mp3"), bytes: 32),
+        ])
+        let result = DeviceTidy().apply(plan, deviceRoot: device)
+        XCTAssertTrue(result.failures.isEmpty, "\(result.failures)")
+        XCTAssertEqual(result.moved, 1)
+        let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+        XCTAssertEqual(names, ["01 Song.mp3"], "renamed, and no temporary file left behind")
+
+        // Undo reverses the case change too.
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(outcome.restored, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path),
+                       ["01 song.mp3"])
+    }
+
+    func testCaseOnlyFileRenameIsPlannedAppliedAndUndone() throws {
+        let url = try write("Music/A/B/01 song.mp3")
+        _ = try write("Music/A/B/cover.jpg")
+        let t = track(at: url, title: "Song", artist: "A", album: "B", n: 1)
+        let fm = FileManager.default
+        let folder = url.deletingLastPathComponent().path
+
+        let plan = DeviceTidy().plan(deviceRoot: device, tracks: [t])
+        XCTAssertEqual(plan.moves.map(\.describe), ["/Music/A/B/01 song.mp3  →  /Music/A/B/01 Song.mp3"])
+        XCTAssertTrue(plan.leftoverFolders.isEmpty, "the album's own folder is never a leftover")
+        XCTAssertTrue(TidyPreview(plan: plan, deviceRoot: device).blocked.isEmpty)
+
+        let result = DeviceTidy().apply(plan, deviceRoot: device)
+        XCTAssertTrue(result.failures.isEmpty, "\(result.failures)")
+        XCTAssertEqual(result.moved, 1)
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: folder)), ["01 Song.mp3", "cover.jpg"])
+
+        let renamed = track(at: device.appendingPathComponent("Music/A/B/01 Song.mp3"),
+                            title: "Song", artist: "A", album: "B", n: 1)
+        XCTAssertTrue(DeviceTidy().plan(deviceRoot: device, tracks: [renamed]).moves.isEmpty,
+                      "a second tidy has nothing left to rename")
+
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(outcome.restored, 1)
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: folder)), ["01 song.mp3", "cover.jpg"])
+    }
+
+    func testFolderCaseDifferenceRenamesTheFoldersNotEveryFile() throws {
+        let a = try write("Music/abba/gold/01 Dancing Queen.mp3")
+        let b = try write("Music/abba/gold/02 Waterloo.mp3")
+        let tracks = [track(at: a, title: "Dancing Queen", artist: "ABBA", album: "Gold", n: 1),
+                      track(at: b, title: "Waterloo", artist: "ABBA", album: "Gold", n: 2)]
+        let fm = FileManager.default
+        let music = device.appendingPathComponent("Music").path
+
+        let plan = DeviceTidy().plan(deviceRoot: device, tracks: tracks)
+        XCTAssertEqual(plan.moves.map(\.describe), [
+            "/Music/abba/gold  →  /Music/abba/Gold",
+            "/Music/abba  →  /Music/ABBA",
+        ], "deepest first, no per-file moves")
+        XCTAssertTrue(plan.leftoverFolders.isEmpty)
+        XCTAssertTrue(TidyPreview(plan: plan, deviceRoot: device).blocked.isEmpty)
+
+        let result = DeviceTidy().apply(plan, deviceRoot: device)
+        XCTAssertTrue(result.failures.isEmpty, "\(result.failures)")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: music), ["ABBA"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: music + "/ABBA"), ["Gold"])
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: music + "/ABBA/Gold")),
+                       ["01 Dancing Queen.mp3", "02 Waterloo.mp3"])
+
+        let after = [track(at: device.appendingPathComponent("Music/ABBA/Gold/01 Dancing Queen.mp3"),
+                           title: "Dancing Queen", artist: "ABBA", album: "Gold", n: 1),
+                     track(at: device.appendingPathComponent("Music/ABBA/Gold/02 Waterloo.mp3"),
+                           title: "Waterloo", artist: "ABBA", album: "Gold", n: 2)]
+        XCTAssertTrue(DeviceTidy().plan(deviceRoot: device, tracks: after).moves.isEmpty,
+                      "a second tidy has nothing left to rename")
+
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: device))
+        XCTAssertEqual(outcome.restored, 2)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: music), ["abba"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: music + "/abba"), ["gold"])
+    }
+
+    func testFolderWhoseTracksDisagreeOnCaseIsLeftAlone() throws {
+        let a = try write("Music/abba/Gold/01 Dancing Queen.mp3")
+        let b = try write("Music/abba/Gold/02 Waterloo.mp3")
+        let tracks = [track(at: a, title: "Dancing Queen", artist: "ABBA", album: "Gold", n: 1),
+                      track(at: b, title: "Waterloo", artist: "Abba", album: "Gold", n: 2)]
+        // Renaming would flip the folder back and forth on every tidy.
+        XCTAssertTrue(DeviceTidy().plan(deviceRoot: device, tracks: tracks).moves.isEmpty)
+    }
+
+    // MARK: - Playlist repair
+
+    private func playlistText(_ relative: String) throws -> String {
+        try String(contentsOf: device.appendingPathComponent(relative), encoding: .utf8)
+    }
+
+    func testPlaylistRepairHandlesM3UCRLFAndRelativeEntries() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: device.appendingPathComponent("Playlists"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: device.appendingPathComponent("Music/Odd"), withIntermediateDirectories: true)
+        // .m3u with CRLF and an absolute entry.
+        try "#EXTM3U\r\n/Music/Odd/a.mp3\r\n/Music/Other/keep.mp3\r\n"
+            .write(to: device.appendingPathComponent("Playlists/one.m3u"), atomically: true, encoding: .utf8)
+        // .m3u8 next to music, with relative entries.
+        try "#EXTM3U\n../Music/Odd/a.mp3\nb.mp3\n"
+            .write(to: device.appendingPathComponent("Playlists/two.m3u8"), atomically: true, encoding: .utf8)
+        try "Odd/b.mp3\n"
+            .write(to: device.appendingPathComponent("Music/three.m3u8"), atomically: true, encoding: .utf8)
+        // Not UTF-8: left alone, no crash.
+        let latin1 = Data([0x2F, 0x4D, 0x75, 0x73, 0x69, 0x63, 0x2F, 0xE9, 0xFF, 0x0A])
+        try latin1.write(to: device.appendingPathComponent("Playlists/bad.m3u"))
+
+        let n = DeviceTidy.repairPlaylists(movedFrom: [
+            (from: "/Music/Odd/a.mp3", to: "/Music/A/X/01 A.mp3"),
+            (from: "/Music/Odd/b.mp3", to: "/Music/A/X/02 B.mp3"),
+        ], deviceRoot: device)
+
+        XCTAssertEqual(n, 3, "one.m3u, two.m3u8 and three.m3u8; bad.m3u is skipped")
+        XCTAssertEqual(try playlistText("Playlists/one.m3u"),
+                       "#EXTM3U\r\n/Music/A/X/01 A.mp3\r\n/Music/Other/keep.mp3\r\n", "CRLF kept")
+        XCTAssertEqual(try playlistText("Playlists/two.m3u8"),
+                       "#EXTM3U\n../Music/A/X/01 A.mp3\nb.mp3\n",
+                       "relative entry resolved against the playlist's folder; b.mp3 there is a different file")
+        XCTAssertEqual(try playlistText("Music/three.m3u8"), "A/X/02 B.mp3\n")
+        XCTAssertEqual(try Data(contentsOf: device.appendingPathComponent("Playlists/bad.m3u")), latin1)
+    }
+
+    // MARK: - Undo store is never cleaned up
+
+    func testRemoveEmptyDirectoriesSkipsTheUndoStore() throws {
+        let fm = FileManager.default
+        let emptyTrash = device.appendingPathComponent(".y1sync/trash/\(UUID().uuidString)")
+        try fm.createDirectory(at: emptyTrash, withIntermediateDirectories: true)
+        let junkOnly = device.appendingPathComponent(".y1sync/trash/other")
+        try fm.createDirectory(at: junkOnly, withIntermediateDirectories: true)
+        try Data().write(to: junkOnly.appendingPathComponent(".DS_Store"))
+        try fm.createDirectory(at: device.appendingPathComponent("Music/Empty"), withIntermediateDirectories: true)
+        _ = try write("Music/keep.mp3")
+
+        let removed = DeviceTidy().removeEmptyDirectories(under: device, removingJunk: true)
+        XCTAssertEqual(removed, 1, "only Music/Empty")
+        XCTAssertTrue(fm.fileExists(atPath: emptyTrash.path))
+        XCTAssertTrue(fm.fileExists(atPath: junkOnly.appendingPathComponent(".DS_Store").path))
+        XCTAssertFalse(fm.fileExists(atPath: device.appendingPathComponent("Music/Empty").path))
+    }
 }

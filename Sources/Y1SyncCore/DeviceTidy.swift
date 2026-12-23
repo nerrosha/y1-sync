@@ -89,7 +89,15 @@ public struct DeviceTidy: Sendable {
         for track in tracks {
             let current = engine.devicePath(of: track.sourceURL, root: deviceRoot)
             let target = layout.path(for: track)
-            guard FATName.foldedKey(current) != FATName.foldedKey(target) else { continue }
+            guard current != target else { continue }
+            if FATName.foldedKey(current) == FATName.foldedKey(target) {
+                // Same file on FAT/APFS, spelled with different letter case.
+                // Only a change in the file name itself is a file rename;
+                // a folder spelled differently is renamed once, below,
+                // rather than "moving" every file inside it onto itself.
+                guard (current as NSString).lastPathComponent != (target as NSString).lastPathComponent
+                else { continue }
+            }
             plan.moves.append(TidyAction(path: current, kind: .move(to: target),
                                          bytes: track.fileSize))
         }
@@ -122,10 +130,19 @@ public struct DeviceTidy: Sendable {
             guard destParents.allSatisfy({ $0 != nil }) else { continue }
             let uniqueDestinations = Set(destParents.compactMap { $0 })
             guard uniqueDestinations.count == 1, let dest = uniqueDestinations.first else { continue }
+            // Tracks moving *down* into a subfolder (/Music/x.mp3 →
+            // /Music/Artist/Album/x.mp3) leave their old folder as an
+            // ancestor of the new one: removing it would take the tracks too.
+            guard !Self.isSameOrAncestor(dir, of: dest) else { continue }
 
             plan.leftoverFolders.append(TidyAction(
                 path: dir, kind: .leftoverFolder(destinationAlbum: dest), bytes: 0))
         }
+
+        plan.moves += Self.folderCaseRenames(
+            current: tracks.map { engine.devicePath(of: $0.sourceURL, root: deviceRoot) },
+            targets: tracks.map { layout.path(for: $0) },
+            musicRoot: layout.musicRoot)
 
         guard let walker = fm.enumerator(at: deviceRoot,
                                          includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
@@ -212,12 +229,15 @@ public struct DeviceTidy: Sendable {
             do {
                 try fm.createDirectory(at: to.deletingLastPathComponent(),
                                        withIntermediateDirectories: true)
+                // A change of letter case only: on FAT/APFS the target "exists"
+                // because it is the same file, so rename via a temporary name.
+                let caseOnly = FATName.foldedKey(action.path) == FATName.foldedKey(target)
                 // Never clobber an existing file; report instead.
-                if fm.fileExists(atPath: to.path) {
+                if !caseOnly, fm.fileExists(atPath: to.path) {
                     result.failures.append("\(target) already exists")
                     continue
                 }
-                try fm.moveItem(at: from, to: to)
+                try fm.moveAllowingCaseChange(from: from, to: to)
                 result.moved += 1
                 successfulMoves.append((from: action.path, to: target))
                 undo.recordMove(from: action.path, to: target)
@@ -244,6 +264,10 @@ public struct DeviceTidy: Sendable {
             let dir = deviceRoot.appendingPathComponent(
                 action.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
             guard fm.fileExists(atPath: dir.path) else { continue }
+            // Never remove a folder the tracks moved into (or below).
+            guard !Self.isSameOrAncestor(action.path, of: destinationAlbum) else { continue }
+            // Never touch the undo store itself.
+            guard !action.path.split(separator: "/").contains(".y1sync") else { continue }
 
             // The plan assumed every track here would move, but a collision
             // above may have left one behind — re-check against the real
@@ -269,7 +293,9 @@ public struct DeviceTidy: Sendable {
             }
         }
 
-        undo.finish(label: "tidy")
+        if !undo.finish(label: "tidy") {
+            result.failures.append("The undo log could not be saved; the removed folders are kept in .y1sync/trash on the player.")
+        }
 
         result.playlistsRepaired = Self.repairPlaylists(
             movedFrom: successfulMoves, deviceRoot: deviceRoot)
@@ -294,39 +320,134 @@ extension DeviceTidy {
         return FileManager.default.fileExists(atPath: sidecar.path) ? sidecar : nil
     }
 
-    /// Rewrite any `.m3u8` playlist path that pointed at a file this tidy run
-    /// just renamed.
+    /// True when `dir` is `path` itself or one of its parent folders
+    /// (device-absolute paths, compared the way FAT does: ignoring case).
+    static func isSameOrAncestor(_ dir: String, of path: String) -> Bool {
+        let d = FATName.foldedKey(normalized(dir))
+        let p = FATName.foldedKey(normalized(path))
+        return p == d || d == "/" || p.hasPrefix(d + "/")
+    }
+
+    /// Folders below the music root whose spelling on the card differs from
+    /// the layout's only in letter case ("/Music/abba" vs "/Music/ABBA").
     ///
-    /// A playlist references tracks by device-absolute path; renaming a
-    /// track without updating any playlist that named it would leave the
-    /// playlist silently pointing at nothing. `.m3u8` is searched for
-    /// wherever it lives, since a playlist folder is a naming convention the
-    /// firmware chooses, not something this tool should assume.
+    /// FAT and APFS treat both spellings as the same folder, so moving a file
+    /// "into" the new spelling leaves it in the old folder; the folder itself
+    /// has to be renamed. A folder is only renamed when every track headed
+    /// for it agrees on one spelling — otherwise each tidy would flip it back
+    /// and forth. Deepest first, and each rename keeps its parent as it is
+    /// currently spelled, so the renames do not depend on one another.
+    static func folderCaseRenames(current: [String], targets: [String], musicRoot: String) -> [TidyAction] {
+        func parent(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
+        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+        let rootKey = FATName.foldedKey(normalized(musicRoot))
+        func walkUp(_ file: String, _ body: (String) -> Void) {
+            var dir = normalized(parent(file))
+            while FATName.foldedKey(dir).hasPrefix(rootKey + "/") {
+                body(dir)
+                dir = parent(dir)
+            }
+        }
+
+        // How each folder holding a track is spelled on the card now.
+        var onDisk: [String: String] = [:]
+        for path in current {
+            walkUp(path) { dir in
+                let key = FATName.foldedKey(dir)
+                if onDisk[key] == nil { onDisk[key] = dir }
+            }
+        }
+        // How the tracks headed for each folder want it spelled.
+        var wanted: [String: Set<String>] = [:]
+        for path in targets {
+            walkUp(path) { dir in wanted[FATName.foldedKey(dir), default: []].insert(name(dir)) }
+        }
+
+        var renames: [TidyAction] = []
+        for (key, names) in wanted where names.count == 1 {
+            guard let existing = onDisk[key], let newName = names.first,
+                  name(existing) != newName else { continue }
+            renames.append(TidyAction(path: existing, kind: .move(to: parent(existing) + "/" + newName),
+                                      bytes: 0))
+        }
+        return renames.sorted {
+            let a = $0.path.split(separator: "/").count, b = $1.path.split(separator: "/").count
+            return a != b ? a > b : $0.path < $1.path
+        }
+    }
+
+    /// "/Music//A/./B/../C/" → "/Music/A/C".
+    static func normalized(_ path: String) -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty { parts.removeLast() }
+            default: parts.append(part)
+            }
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    /// `path` written relative to the folder `dir` (both device-absolute).
+    static func relative(_ path: String, from dir: String) -> String {
+        let p = normalized(path).split(separator: "/")
+        let d = normalized(dir).split(separator: "/")
+        var common = 0
+        while common < p.count, common < d.count,
+              FATName.foldedKey(String(p[common])) == FATName.foldedKey(String(d[common])) { common += 1 }
+        let ups = Array(repeating: "..", count: d.count - common)
+        return (ups + p[common...].map(String.init)).joined(separator: "/")
+    }
+
+    /// Rewrite any `.m3u` / `.m3u8` playlist entry that pointed at a file this
+    /// tidy run just renamed.
+    ///
+    /// A playlist references tracks by path; renaming a track without
+    /// updating any playlist that named it would leave the playlist silently
+    /// pointing at nothing. Device-absolute entries are rewritten as absolute
+    /// paths, relative ones (resolved against the playlist's own folder) stay
+    /// relative. Line endings (LF or CRLF) are kept as they were. A playlist
+    /// that is not valid UTF-8 is left alone rather than risk garbling it.
+    /// Playlists are searched for wherever they live, since a playlist folder
+    /// is a naming convention the firmware chooses, not something this tool
+    /// should assume.
     static func repairPlaylists(movedFrom moves: [(from: String, to: String)],
                                 deviceRoot: URL) -> Int {
         guard !moves.isEmpty else { return 0 }
-        let rename = Dictionary(uniqueKeysWithValues:
-            moves.map { (FATName.foldedKey($0.from), $0.to) })
+        let rename = Dictionary(moves.map { (FATName.foldedKey(normalized($0.from)), $0.to) },
+                                uniquingKeysWith: { _, last in last })
 
         let fm = FileManager.default
+        let engine = SyncEngine()
         guard let walker = fm.enumerator(at: deviceRoot,
                                          includingPropertiesForKeys: nil, options: []) else { return 0 }
 
         var repaired = 0
         for case let url as URL in walker {
-            guard url.pathExtension.lowercased() == "m3u8" else { continue }
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            if url.lastPathComponent == ".y1sync" { walker.skipDescendants(); continue }
+            guard ["m3u", "m3u8"].contains(url.pathExtension.lowercased()) else { continue }
+            guard let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            let playlistDir = (engine.devicePath(of: url, root: deviceRoot) as NSString).deletingLastPathComponent
 
             var changed = false
             let lines = text.components(separatedBy: "\n").map { line -> String in
-                guard !line.hasPrefix("#"), !line.trimmingCharacters(in: .whitespaces).isEmpty,
-                      let newPath = rename[FATName.foldedKey(line)] else { return line }
+                let hasCR = line.hasSuffix("\r")
+                let body = hasCR ? String(line.dropLast()) : line
+                let entry = body.trimmingCharacters(in: .whitespaces)
+                guard !entry.isEmpty, !entry.hasPrefix("#"), !entry.contains("://") else { return line }
+
+                let isAbsolute = entry.hasPrefix("/")
+                let resolved = isAbsolute ? entry : playlistDir + "/" + entry
+                guard let newPath = rename[FATName.foldedKey(normalized(resolved))] else { return line }
                 changed = true
-                return newPath
+                let written = isAbsolute ? newPath : relative(newPath, from: playlistDir)
+                return written + (hasCR ? "\r" : "")
             }
 
-            guard changed else { continue }
-            if (try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)) != nil {
+            guard changed, let out = lines.joined(separator: "\n").data(using: .utf8) else { continue }
+            if (try? out.write(to: url, options: .atomic)) != nil {
                 repaired += 1
             }
         }
@@ -351,6 +472,28 @@ extension DeviceTidy {
     }
 }
 
+extension FileManager {
+    /// Move `from` to `to`. When the two differ only in letter case (the same
+    /// file on a case-insensitive FAT or APFS volume), go through a temporary
+    /// name in the same folder, putting the file back if the second step fails.
+    func moveAllowingCaseChange(from: URL, to: URL) throws {
+        guard from.path != to.path,
+              FATName.foldedKey(from.path) == FATName.foldedKey(to.path) else {
+            try moveItem(at: from, to: to)
+            return
+        }
+        let temp = from.deletingLastPathComponent()
+            .appendingPathComponent(".y1sync-rename-\(UUID().uuidString)")
+        try moveItem(at: from, to: temp)
+        do {
+            try moveItem(at: temp, to: to)
+        } catch {
+            try? moveItem(at: temp, to: from)
+            throw error
+        }
+    }
+}
+
 extension DeviceTidy {
     /// Remove directories that hold nothing worth keeping, deepest first so a
     /// parent emptied by clearing its children is also collected.
@@ -364,6 +507,12 @@ extension DeviceTidy {
 
         var directories: [URL] = []
         for case let url as URL in walker {
+            // The undo store (its log and quarantined backups) is never
+            // cleaned up here, not even an empty trash folder inside it.
+            if url.lastPathComponent == ".y1sync" {
+                walker.skipDescendants()
+                continue
+            }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 directories.append(url)
             }
@@ -371,7 +520,7 @@ extension DeviceTidy {
 
         var removed = 0
         for dir in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
-            guard dir != root else { continue }
+            guard dir != root, !dir.pathComponents.contains(".y1sync") else { continue }
             let contents = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? ["keep"]
 
             // With junk removal off, a folder holding a .DS_Store is still in
