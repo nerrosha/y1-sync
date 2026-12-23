@@ -14,6 +14,7 @@ struct ContentView: View {
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .auto
 
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Tab: Hashable { case sync, results, device, duplicates }
 
@@ -31,7 +32,15 @@ struct ContentView: View {
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
-                screen
+                // A quick cross-fade between screens; none with Reduce Motion.
+                // The animation sits on the ZStack, which stays, so the
+                // outgoing and incoming screens both get the transition.
+                ZStack {
+                    screen
+                        .id(tab)
+                        .transition(.opacity)
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tab)
                     .padding(.horizontal, 24)
                     // Clear the hidden title bar: the window can still be
                     // dragged from the strip above the screen.

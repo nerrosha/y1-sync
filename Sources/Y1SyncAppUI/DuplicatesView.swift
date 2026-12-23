@@ -18,7 +18,10 @@ struct DuplicatesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Pixel.gap) {
-            header
+            // Empty Dupes matches empty Results: no header over the empty card.
+            if !model.duplicates.isEmpty {
+                header
+            }
 
             if model.duplicates.isEmpty {
                 if let outcome {

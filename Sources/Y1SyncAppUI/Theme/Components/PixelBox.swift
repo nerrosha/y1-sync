@@ -197,6 +197,9 @@ struct EmptyState: View {
     var doodles: [Doodle] = []
     @Environment(\.palette) private var p
 
+    /// Fits two 24 pt doodles side by side.
+    private static let slotWidth: CGFloat = 56
+
     var body: some View {
         VStack(spacing: 10) {
             if player {
@@ -204,12 +207,20 @@ struct EmptyState: View {
                 PlayerIllustration(caption: true, flanked: true)
                     .padding(.bottom, 6)
             } else if drawing || !doodles.isEmpty {
+                // Equal side slots keep the drawing dead-centre whatever the
+                // doodles are, so it sits in the same spot on every tab.
                 HStack(alignment: .center, spacing: 16) {
-                    if let first = doodles.first { DoodleView(doodle: first, size: 26) }
-                    if drawing { PlayerIllustration() }
-                    ForEach(Array(doodles.dropFirst().prefix(2).enumerated()), id: \.offset) { _, d in
-                        DoodleView(doodle: d, size: 24)
+                    HStack(spacing: 0) {
+                        if let first = doodles.first { DoodleView(doodle: first, size: 26) }
                     }
+                    .frame(width: Self.slotWidth, alignment: .trailing)
+                    if drawing { PlayerIllustration() }
+                    HStack(spacing: 8) {
+                        ForEach(Array(doodles.dropFirst().prefix(2).enumerated()), id: \.offset) { _, d in
+                            DoodleView(doodle: d, size: 24)
+                        }
+                    }
+                    .frame(width: Self.slotWidth, alignment: .leading)
                 }
                 .padding(.bottom, 6)
             }
@@ -221,7 +232,9 @@ struct EmptyState: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(30)
-        .frame(maxWidth: 460)
+        // One card size on every tab, whether the message wraps to 1 or 2 lines.
+        .frame(width: 460)
+        .frame(minHeight: 272)
         .foregroundStyle(p.ink)
         .pixelFrame(fill: p.card, border: p.ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -37,9 +37,17 @@ struct DeviceView: View {
             + ((model.playerList?.isInSync ?? true) ? 0 : 1)
     }
 
+    /// No scanned plan and no undo banner: the empty card fills the pane and
+    /// centres like the other tabs, with the header laid over the top.
+    private var emptyPane: Bool {
+        !(model.hasScanned && model.tidyPlan != nil) && model.undoSession == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Pixel.gap) {
-            header
+            if !emptyPane {
+                header
+            }
 
             if let session = model.undoSession {
                 UndoBanner(
@@ -102,8 +110,16 @@ struct DeviceView: View {
                            drawing: true, doodles: [.clickWheel, .handArrow])
             }
 
-            Spacer(minLength: 0)
-            resultLine
+            if !emptyPane {
+                Spacer(minLength: 0)
+                resultLine
+            }
+        }
+        .overlay(alignment: .top) {
+            if emptyPane { header }
+        }
+        .overlay(alignment: .bottom) {
+            if emptyPane { resultLine }
         }
         // The confirm overlay only blocks clicks; this also stops ⌘R/⌘Z and Tab focus
         // from reaching the controls behind it (a rescan would swap the plan under it).
