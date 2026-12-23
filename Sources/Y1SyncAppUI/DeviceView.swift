@@ -44,7 +44,7 @@ struct DeviceView: View {
             if let session = model.undoSession {
                 UndoBanner(
                     title: "You can undo the last \(session.label) (\(countLabel(session.entries.count, "change"))).",
-                    detail: "Only the latest operation can be undone; the next one replaces it.",
+                    detail: "Only the latest clean-up can be undone; the next one replaces it. A sync adds its replaced files to it.",
                     onUndo: {
                         Task {
                             let outcome = await model.undoLastOperation()

@@ -532,6 +532,11 @@ case "plan", "sync":
         FileHandle.standardError.write(Data("\r".utf8))
         print("Copied \(result.copied), replaced \(result.replaced), "
               + "\(ByteFormat.string(result.bytesCopied)) written.")
+        if result.replaced > 0 {
+            print(result.undoLogFailed
+                  ? "Warning: the undo log could not be saved; the replaced versions are kept in \(target.path)/.y1sync/trash."
+                  : "The replaced versions are backed up on the player; `y1sync undo --apply` restores them.")
+        }
         if result.artworkShrunk > 0 {
             print("Cover art: resized on \(result.artworkShrunk) file(s), "
                   + "\(ByteFormat.string(result.artworkBytesSaved)) saved.")
@@ -709,7 +714,7 @@ case "undo":
     let outcome = UndoLog.undoMostRecent(deviceRoot: target) ?? .init()
     print("Restored \(outcome.restored) item(s).")
     for f in outcome.failed {
-        print("  could not restore \(f) — something else is already there")
+        print("  could not restore \(f) — something is in the way or it could not be moved; it stays in the undo log, so undo can be retried")
     }
 
 case "playlists":

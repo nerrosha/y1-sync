@@ -51,7 +51,7 @@ library to the player and cleans up what is already there.
 - Compares your library with the player and copies **only what is missing**. Run it again and nothing is copied twice.
 - Shows **what will change before anything is written** — per album, with sizes and the reason for every replacement.
 - Every copied file is flushed to the card and **checked on the card** (its size, and its first and last 64 KB read back) before it is put in place. A failed or interrupted copy never replaces a good file. **Stop** any time; finished files stay.
-- When a file on the player is **replaced** (cut off, or different from your library), the old copy is moved aside first and removed only once the new one is in place. It is not kept for Undo.
+- When a file on the player is **replaced** (cut off, or different from your library), the old copy is first moved into the hidden undo folder on the player (put back if the new one cannot be moved in), and **Undo** restores it. A sync adds these backups to the current undo session instead of discarding an earlier tidy or clean-up, so they take space on the card until you Undo or Discard. If the player is unplugged mid-sync, an old copy already moved aside stays in `.y1sync/trash` but may not be listed for Undo.
 - Checks files first and skips empty, truncated and corrupt ones.
 - Shrinks oversized embedded cover art on the copy (your library files are never touched) and adds synced lyrics (`.lrc`) and missing covers on request.
 - Speed and time left while it runs; unchanged files are not re-read on later scans, so scanning a full card takes a fraction of a second instead of over a minute.
@@ -68,7 +68,7 @@ library to the player and cleans up what is already there.
 - **Formats**: every format, bit depth and sample rate on the card, with optional limits for what your player cannot play.
 
 **Safe by design**
-Clean-ups (tidy, duplicates, merges, freeing space, removing broken files) delete nothing straight away: files go to a hidden undo folder on the player, and **Undo** puts them back. The one exception is a sync replacing a file, described above. Audio is **never converted or re-encoded** — only tags and cover art are rewritten, and the audio bytes stay identical.
+Clean-ups (tidy, duplicates, merges, freeing space, removing broken files) delete nothing straight away: files go to a hidden undo folder on the player, and **Undo** puts them back. A file replaced by sync is kept the same way. Audio is **never converted or re-encoded** — only tags and cover art are rewritten, and the audio bytes stay identical.
 
 ## Works with your firmware
 

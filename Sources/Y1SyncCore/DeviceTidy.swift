@@ -89,7 +89,15 @@ public struct DeviceTidy: Sendable {
         for track in tracks {
             let current = engine.devicePath(of: track.sourceURL, root: deviceRoot)
             let target = layout.path(for: track)
-            guard FATName.foldedKey(current) != FATName.foldedKey(target) else { continue }
+            guard current != target else { continue }
+            if FATName.foldedKey(current) == FATName.foldedKey(target) {
+                // Same file on FAT/APFS, spelled with different letter case.
+                // Only a change in the file name itself is a file rename;
+                // a folder spelled differently is renamed once, below,
+                // rather than "moving" every file inside it onto itself.
+                guard (current as NSString).lastPathComponent != (target as NSString).lastPathComponent
+                else { continue }
+            }
             plan.moves.append(TidyAction(path: current, kind: .move(to: target),
                                          bytes: track.fileSize))
         }
@@ -130,6 +138,11 @@ public struct DeviceTidy: Sendable {
             plan.leftoverFolders.append(TidyAction(
                 path: dir, kind: .leftoverFolder(destinationAlbum: dest), bytes: 0))
         }
+
+        plan.moves += Self.folderCaseRenames(
+            current: tracks.map { engine.devicePath(of: $0.sourceURL, root: deviceRoot) },
+            targets: tracks.map { layout.path(for: $0) },
+            musicRoot: layout.musicRoot)
 
         guard let walker = fm.enumerator(at: deviceRoot,
                                          includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
@@ -313,6 +326,54 @@ extension DeviceTidy {
         let d = FATName.foldedKey(normalized(dir))
         let p = FATName.foldedKey(normalized(path))
         return p == d || d == "/" || p.hasPrefix(d + "/")
+    }
+
+    /// Folders below the music root whose spelling on the card differs from
+    /// the layout's only in letter case ("/Music/abba" vs "/Music/ABBA").
+    ///
+    /// FAT and APFS treat both spellings as the same folder, so moving a file
+    /// "into" the new spelling leaves it in the old folder; the folder itself
+    /// has to be renamed. A folder is only renamed when every track headed
+    /// for it agrees on one spelling — otherwise each tidy would flip it back
+    /// and forth. Deepest first, and each rename keeps its parent as it is
+    /// currently spelled, so the renames do not depend on one another.
+    static func folderCaseRenames(current: [String], targets: [String], musicRoot: String) -> [TidyAction] {
+        func parent(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
+        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+        let rootKey = FATName.foldedKey(normalized(musicRoot))
+        func walkUp(_ file: String, _ body: (String) -> Void) {
+            var dir = normalized(parent(file))
+            while FATName.foldedKey(dir).hasPrefix(rootKey + "/") {
+                body(dir)
+                dir = parent(dir)
+            }
+        }
+
+        // How each folder holding a track is spelled on the card now.
+        var onDisk: [String: String] = [:]
+        for path in current {
+            walkUp(path) { dir in
+                let key = FATName.foldedKey(dir)
+                if onDisk[key] == nil { onDisk[key] = dir }
+            }
+        }
+        // How the tracks headed for each folder want it spelled.
+        var wanted: [String: Set<String>] = [:]
+        for path in targets {
+            walkUp(path) { dir in wanted[FATName.foldedKey(dir), default: []].insert(name(dir)) }
+        }
+
+        var renames: [TidyAction] = []
+        for (key, names) in wanted where names.count == 1 {
+            guard let existing = onDisk[key], let newName = names.first,
+                  name(existing) != newName else { continue }
+            renames.append(TidyAction(path: existing, kind: .move(to: parent(existing) + "/" + newName),
+                                      bytes: 0))
+        }
+        return renames.sorted {
+            let a = $0.path.split(separator: "/").count, b = $1.path.split(separator: "/").count
+            return a != b ? a > b : $0.path < $1.path
+        }
     }
 
     /// "/Music//A/./B/../C/" → "/Music/A/C".

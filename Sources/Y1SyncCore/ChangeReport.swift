@@ -57,7 +57,7 @@ public struct SyncReport: Sendable {
         var lines = ["Y1 Sync — what would change", ""]
         lines.append("Add \(added) track(s), replace \(replaced), \(ByteFormat.string(bytes)) to write; "
                      + "\(unchanged) already on the player. "
-                     + (replaced > 0 ? "Replaced files are overwritten once the new copy is checked; nothing else is deleted."
+                     + (replaced > 0 ? "A replaced file is swapped only once the new copy is checked; the old version is backed up on the player and Undo restores it. Nothing is deleted."
                                      : "Nothing is deleted."))
         lines.append("")
         for a in albums {

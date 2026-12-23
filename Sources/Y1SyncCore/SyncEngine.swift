@@ -23,6 +23,9 @@ public struct SyncResult: Sendable {
     public var cancelled = false
     /// Files whose size and head/tail were read back from the player and matched.
     public var verified = 0
+    /// The previous versions of replaced files are in `.y1sync/trash` on the
+    /// player, but the undo log recording them could not be saved.
+    public var undoLogFailed = false
 }
 
 /// Reads what is already on the device and performs the copies.
@@ -131,6 +134,10 @@ public struct SyncEngine: Sendable {
         }
 
         var result = SyncResult(copied: 0, replaced: 0, failed: [], bytesCopied: 0)
+        // Replaced files are kept in the undo trash. Added to the current
+        // undo session rather than replacing it, so a sync never throws away
+        // what an earlier tidy or duplicate removal could still restore.
+        let undo = UndoRecorder(appendingTo: deviceRoot)
         var bytes: Int64 = 0
         var lastReport = Date.distantPast
 
@@ -186,7 +193,7 @@ public struct SyncEngine: Sendable {
                     }
                 }
 
-                try Self.putInPlace(tmp, at: dest)
+                try Self.putInPlace(tmp, at: dest, devicePath: action.devicePath, undo: undo)
 
                 if action.kind == .replace { result.replaced += 1 } else { result.copied += 1 }
                 result.verified += 1
@@ -215,37 +222,40 @@ public struct SyncEngine: Sendable {
         }
 
         result.bytesCopied = bytes
+        if !undo.finish(label: "sync") { result.undoLogFailed = true }
         return result
     }
 
     /// Move the verified copy `tmp` to `dest`.
     ///
     /// When `dest` already exists (a replacement), the old file is first
-    /// renamed aside to a hidden `.y1sync-old-*` name in the same folder,
-    /// never deleted up front: if moving the new copy in fails, the old file
-    /// is put back; if the computer or the player dies mid-way, the old file
-    /// is still on the card under that name. Only once the new file is in
-    /// place is the old one removed — a replaced file is not kept for undo.
+    /// renamed into the undo trash (`.y1sync/trash/<session>` on the same
+    /// card, so this is a rename, not a copy) — never deleted. If moving the
+    /// new copy in then fails, the old file is put back and nothing is
+    /// recorded. Once the new file is in place, the backup is recorded in
+    /// `undo` so Undo can restore the previous version. If the old file
+    /// could not be put back, it is recorded anyway so Undo can still find it.
     /// `move` is the rename used, replaceable in tests.
-    static func putInPlace(_ tmp: URL, at dest: URL,
+    static func putInPlace(_ tmp: URL, at dest: URL, devicePath: String, undo: UndoRecorder,
                            move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: dest.path) else {
             try move(tmp, dest)
             return
         }
-        let aside = dest.deletingLastPathComponent()
-            .appendingPathComponent(".y1sync-old-\(UUID().uuidString)")
-        try move(dest, aside)
+        let name = try undo.newQuarantineName()
+        let backup = undo.quarantineURL(name)
+        try move(dest, backup)
         do {
             try move(tmp, dest)
         } catch {
-            if !fm.fileExists(atPath: dest.path) {
-                try? fm.moveItem(at: aside, to: dest)   // put the old file back
+            if !fm.fileExists(atPath: dest.path), (try? fm.moveItem(at: backup, to: dest)) != nil {
+                throw error   // the old file is back where it was
             }
+            undo.recordReplaced(path: devicePath, backupName: name)
             throw error
         }
-        try? fm.removeItem(at: aside)
+        undo.recordReplaced(path: devicePath, backupName: name)
     }
 
     struct CancelledError: Error {}

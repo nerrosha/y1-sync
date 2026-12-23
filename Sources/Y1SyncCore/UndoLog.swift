@@ -11,6 +11,11 @@ public enum UndoEntry: Codable, Sendable, Equatable {
     case retagged(path: String, album: String)
     /// Tags rewritten in place — reversed by writing `old` back and removing `remove`.
     case retaggedFields(path: String, old: [String: String], remove: [String])
+    /// A file overwritten by sync: the previous version was moved into
+    /// quarantine as `backupName` — reversed by putting it back at `path`
+    /// (the newer copy that took its place is discarded once that succeeds).
+    /// Older logs never contain this case, so they still decode as before.
+    case replaced(path: String, backupName: String)
 }
 
 public struct UndoSession: Codable, Sendable, Identifiable {
@@ -31,12 +36,44 @@ public struct UndoSession: Codable, Sendable, Identifiable {
 public final class UndoRecorder: @unchecked Sendable {
     private let deviceRoot: URL
     /// Identifies the session this recorder will persist.
-    public let sessionID = UUID()
+    public let sessionID: UUID
+    /// Add to the device's current session instead of replacing it.
+    private let appending: Bool
     private var entries: [UndoEntry] = []
     private let lock = NSLock()
 
     public init(deviceRoot: URL) {
         self.deviceRoot = deviceRoot
+        self.sessionID = UUID()
+        self.appending = false
+    }
+
+    /// A recorder whose entries are added to the device's current undo
+    /// session (if there is one) rather than starting a new session, so
+    /// nothing the earlier session kept is discarded. Used by sync, which
+    /// users do not think of as costing them the undo of a previous tidy.
+    public init(appendingTo deviceRoot: URL) {
+        self.deviceRoot = deviceRoot
+        self.sessionID = UndoLog.mostRecent(deviceRoot: deviceRoot)?.id ?? UUID()
+        self.appending = true
+    }
+
+    /// Where a file with quarantine name `name` lives (on the device itself,
+    /// so moving a file there is a rename, not a copy).
+    func quarantineURL(_ name: String) -> URL {
+        quarantineDir.appendingPathComponent(name)
+    }
+
+    /// Prepare the quarantine folder and return a fresh name in it.
+    func newQuarantineName() throws -> String {
+        try FileManager.default.createDirectory(at: quarantineDir, withIntermediateDirectories: true)
+        return UUID().uuidString
+    }
+
+    public func recordReplaced(path: String, backupName: String) {
+        lock.lock()
+        entries.append(.replaced(path: path, backupName: backupName))
+        lock.unlock()
     }
 
     private var quarantineDir: URL {
@@ -78,6 +115,10 @@ public final class UndoRecorder: @unchecked Sendable {
     /// had quarantined is permanently discarded here — that is what actually
     /// frees the space a deletion promised, once you've moved on.
     ///
+    /// A recorder made with `init(appendingTo:)` instead adds its entries to
+    /// the current session (keeping its label, plus " + label"), so the
+    /// earlier session's backups stay and one Undo reverses both.
+    ///
     /// Returns false when the new log could not be written. The previous
     /// session and its quarantine are then left untouched, and this run's
     /// quarantined files stay in `.y1sync/trash/<session>` on the device.
@@ -88,6 +129,13 @@ public final class UndoRecorder: @unchecked Sendable {
         lock.unlock()
         guard !snapshot.isEmpty else { return true }
         do {
+            if appending, var current = UndoLog.mostRecent(deviceRoot: deviceRoot), current.id == sessionID {
+                current.entries += snapshot
+                current.date = Date()
+                if !current.label.hasSuffix(label) { current.label += " + " + label }
+                try UndoLog.write(current, deviceRoot: deviceRoot)
+                return true
+            }
             try UndoLog.replace(deviceRoot: deviceRoot,
                                 with: UndoSession(id: sessionID, date: Date(), label: label, entries: snapshot))
             return true
@@ -161,6 +209,11 @@ public enum UndoLog {
     /// folder, so nothing is lost and undo can be tried again.
     @discardableResult
     public static func undoMostRecent(deviceRoot: URL) -> UndoOutcome? {
+        undoMostRecent(deviceRoot: deviceRoot, move: { try FileManager.default.moveItem(at: $0, to: $1) })
+    }
+
+    /// `move` is the rename used to restore replaced files, replaceable in tests.
+    static func undoMostRecent(deviceRoot: URL, move: (URL, URL) throws -> Void) -> UndoOutcome? {
         guard let session = mostRecent(deviceRoot: deviceRoot) else { return nil }
         var outcome = UndoOutcome()
         var remaining: [UndoEntry] = []
@@ -215,6 +268,40 @@ public enum UndoLog {
                     try fm.moveItem(at: src, to: dst)
                     outcome.restored += 1
                 } catch { outcome.failed.append(originalPath) }
+
+            case .replaced(let path, let backupName):
+                // The path is normally occupied by the newer copy sync wrote.
+                // Move that aside (into the same trash folder) first, then put
+                // the backup in place; if that fails, the newer copy goes
+                // back, so neither version is lost and the entry stays.
+                let sessionTrash = trashRoot(deviceRoot: deviceRoot).appendingPathComponent(session.id.uuidString)
+                let backup = sessionTrash.appendingPathComponent(backupName)
+                let dst = full(path)
+                guard fm.fileExists(atPath: backup.path) else {
+                    outcome.failed.append(path); continue
+                }
+                var displaced: URL?
+                do {
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if fm.fileExists(atPath: dst.path) {
+                        let aside = sessionTrash.appendingPathComponent("displaced-" + UUID().uuidString)
+                        try move(dst, aside)
+                        displaced = aside
+                    }
+                    do {
+                        try move(backup, dst)
+                    } catch {
+                        if let displaced, !fm.fileExists(atPath: dst.path) {
+                            try? fm.moveItem(at: displaced, to: dst)
+                        }
+                        throw error
+                    }
+                    // The newer copy came from the library and a sync can
+                    // write it again, so it is only discarded once the old
+                    // version is safely back.
+                    if let displaced { try? fm.removeItem(at: displaced) }
+                    outcome.restored += 1
+                } catch { outcome.failed.append(path) }
             }
         }
 

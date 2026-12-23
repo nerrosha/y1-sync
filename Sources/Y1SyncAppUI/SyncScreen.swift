@@ -249,7 +249,7 @@ struct SyncScreen: View {
         text += " (\(ByteFormat.string(report.bytes))). "
         text += "\(report.unchanged) already there stay as they are. "
         text += report.replaced > 0
-            ? "Replaced files are overwritten; nothing else on the player is deleted."
+            ? "Replaced files are backed up on the player and can be restored with Undo; nothing on the player is deleted."
             : "Nothing on the player is deleted."
         return text
     }
@@ -573,7 +573,7 @@ struct SyncScreen: View {
                 : "Writes the playlist only — nothing to copy"
         }
         return plan.actions.contains { $0.kind == .replace }
-            ? "Copies what's missing and overwrites the files marked to replace."
+            ? "Copies what's missing and replaces the marked files, keeping the old versions for Undo."
             : "Copies only what's missing. Nothing on the player is deleted."
     }
 
