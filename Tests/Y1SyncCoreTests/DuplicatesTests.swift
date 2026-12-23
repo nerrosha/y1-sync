@@ -250,6 +250,19 @@ final class DuplicateAutoCleanTests: XCTestCase {
         XCTAssertTrue(g.isSafeToAutoClean())
     }
 
+    func testCleanupSkipsUnsafeGroupsUnlessAllIsAsked() {
+        let safe = DuplicateGroup(key: "s", tracks: [t("a", album: "Album"), t("b", album: "Album")])
+        let unsafe = DuplicateGroup(key: "u", tracks: [t("c", album: "Album"), t("d", album: "Greatest Hits")])
+
+        let normal = DuplicateGroup.partitionForCleanup([safe, unsafe], deviceRoot: nil, includeUnsafe: false)
+        XCTAssertEqual(normal.clean.map(\.key), ["s"])
+        XCTAssertEqual(normal.skipped.map(\.key), ["u"])
+
+        let all = DuplicateGroup.partitionForCleanup([safe, unsafe], deviceRoot: nil, includeUnsafe: true)
+        XCTAssertEqual(all.clean.map(\.key), ["s", "u"])
+        XCTAssertTrue(all.skipped.isEmpty)
+    }
+
     func testDifferentAlbumsNeedADecision() {
         let g = DuplicateGroup(key: "k", tracks: [t("a", album: "Album"), t("b", album: "Greatest Hits")])
         XCTAssertFalse(g.isSafeToAutoClean())

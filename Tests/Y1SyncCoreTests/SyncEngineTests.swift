@@ -20,6 +20,155 @@ final class SyncEngineTests: XCTestCase {
         try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 
+    // MARK: - Replacing a file on the player
+
+    func testReplacementSwapsInTheNewFileAndLeavesNothingBehind() throws {
+        let dir = tmp.appendingPathComponent("Music/A/B")
+        let dest = dir.appendingPathComponent("01 Song.mp3")
+        let new = dir.appendingPathComponent(".y1sync-new.part")
+        try makeFile(dest, bytes: 10)
+        try Data("new".utf8).write(to: new)
+
+        let undo = UndoRecorder(appendingTo: tmp)
+        try SyncEngine.putInPlace(new, at: dest, devicePath: "/Music/A/B/01 Song.mp3", undo: undo)
+        XCTAssertTrue(undo.finish(label: "sync"))
+
+        XCTAssertEqual(try Data(contentsOf: dest), Data("new".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["01 Song.mp3"],
+                       "no temporary or set-aside file is left beside the track")
+        guard case .replaced(let path, let name)? = UndoLog.mostRecent(deviceRoot: tmp)?.entries.first else {
+            return XCTFail("the replacement is recorded for undo")
+        }
+        XCTAssertEqual(path, "/Music/A/B/01 Song.mp3")
+        XCTAssertEqual(try Data(contentsOf: undo.quarantineURL(name)), Data(repeating: 0x41, count: 10),
+                       "the old version is kept in the undo trash")
+    }
+
+    func testFailedReplacementKeepsTheOldFileAndRecordsNothing() throws {
+        let dir = tmp.appendingPathComponent("Music/A/B")
+        let dest = dir.appendingPathComponent("01 Song.mp3")
+        let new = dir.appendingPathComponent(".y1sync-new.part")
+        try makeFile(dest, bytes: 10)
+        try Data("new".utf8).write(to: new)
+
+        struct Boom: Error {}
+        let undo = UndoRecorder(appendingTo: tmp)
+        // The old file moves aside fine, then moving the new copy in fails.
+        XCTAssertThrowsError(try SyncEngine.putInPlace(new, at: dest, devicePath: "/Music/A/B/01 Song.mp3",
+                                                       undo: undo) { from, to in
+            if from == new { throw Boom() }
+            try FileManager.default.moveItem(at: from, to: to)
+        })
+        XCTAssertTrue(undo.finish(label: "sync"))
+
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10),
+                       "the old file is back in place, never deleted")
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        XCTAssertEqual(names, ["01 Song.mp3", ".y1sync-new.part"], "no set-aside copy is left over")
+        XCTAssertNil(UndoLog.mostRecent(deviceRoot: tmp), "nothing is recorded for undo")
+    }
+
+    func testSyncReplacementCanBeUndoneToTheExactOldContents() throws {
+        let root = tmp.appendingPathComponent("device")
+        let dest = root.appendingPathComponent("Music/A/B/01 Song.mp3")
+        let old = Data((0..<5000).map { UInt8($0 % 251) })
+        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try old.write(to: dest)
+        let source = tmp.appendingPathComponent("library/01 Song.mp3")
+        try makeFile(source, bytes: 7000)
+        let track = Track(sourceURL: source, title: "Song", artist: "A", album: "B", trackNumber: 1, fileSize: 7000)
+        let plan = SyncPlan(actions: [SyncAction(kind: .replace, track: track, devicePath: "/Music/A/B/01 Song.mp3")])
+
+        let result = try SyncEngine(artworkOptimizer: nil).execute(plan: plan, deviceRoot: root)
+        XCTAssertEqual(result.replaced, 1)
+        XCTAssertFalse(result.undoLogFailed)
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 7000))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dest.deletingLastPathComponent().path),
+                       ["01 Song.mp3"], "no .y1sync-old file beside the track")
+        XCTAssertEqual(SyncEngine().scanDevice(root: root).count, 1, "the backup is not scanned as a track")
+
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: root))
+        XCTAssertEqual(outcome.restored, 1)
+        XCTAssertEqual(outcome.failed, [])
+        XCTAssertEqual(try Data(contentsOf: dest), old, "Undo restores the previous version byte for byte")
+        XCTAssertNil(UndoLog.mostRecent(deviceRoot: root))
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(
+            atPath: root.appendingPathComponent(".y1sync/trash").path)) ?? [], [], "the trash is emptied")
+    }
+
+    func testSyncAddsToAnEarlierUndoSessionInsteadOfDiscardingIt() throws {
+        let root = tmp.appendingPathComponent("device")
+        // An earlier clean-up quarantined a file.
+        let removed = root.appendingPathComponent("Music/X/Y/old.mp3")
+        try makeFile(removed, bytes: 3)
+        let tidy = UndoRecorder(deviceRoot: root)
+        XCTAssertTrue(tidy.quarantine(removed, path: "/Music/X/Y/old.mp3"))
+        XCTAssertTrue(tidy.finish(label: "tidy"))
+
+        let dest = root.appendingPathComponent("Music/A/B/01 Song.mp3")
+        try makeFile(dest, bytes: 10)
+        let source = tmp.appendingPathComponent("library/01 Song.mp3")
+        try makeFile(source, bytes: 3)
+        let track = Track(sourceURL: source, title: "Song", artist: "A", album: "B", trackNumber: 1, fileSize: 3)
+        let plan = SyncPlan(actions: [SyncAction(kind: .replace, track: track, devicePath: "/Music/A/B/01 Song.mp3")])
+        _ = try SyncEngine(artworkOptimizer: nil).execute(plan: plan, deviceRoot: root)
+
+        let session = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: root))
+        XCTAssertEqual(session.id, tidy.sessionID, "the tidy session is kept")
+        XCTAssertEqual(session.label, "tidy + sync")
+        XCTAssertEqual(session.entries.count, 2)
+
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: root))
+        XCTAssertEqual(outcome.restored, 2)
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: removed.path), "the tidy backup was not lost")
+    }
+
+    func testPartlyFailedUndoOfAReplacementKeepsBothVersionsAndTheEntry() throws {
+        let root = tmp.appendingPathComponent("device")
+        let dest = root.appendingPathComponent("Music/A/B/01 Song.mp3")
+        try makeFile(dest, bytes: 10)
+        let new = dest.deletingLastPathComponent().appendingPathComponent(".y1sync-new.part")
+        try Data("new".utf8).write(to: new)
+        let undo = UndoRecorder(appendingTo: root)
+        try SyncEngine.putInPlace(new, at: dest, devicePath: "/Music/A/B/01 Song.mp3", undo: undo)
+        XCTAssertTrue(undo.finish(label: "sync"))
+        let before = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: root))
+        guard case .replaced(_, let name)? = before.entries.first else { return XCTFail() }
+        let backup = undo.quarantineURL(name)
+
+        struct Boom: Error {}
+        // Moving the newer copy aside works; putting the backup in place fails.
+        let outcome = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: root) { from, to in
+            if from == backup { throw Boom() }
+            try FileManager.default.moveItem(at: from, to: to)
+        })
+        XCTAssertEqual(outcome.restored, 0)
+        XCTAssertEqual(outcome.failed, ["/Music/A/B/01 Song.mp3"])
+        XCTAssertEqual(try Data(contentsOf: dest), Data("new".utf8), "the newer copy is put back")
+        XCTAssertEqual(try Data(contentsOf: backup), Data(repeating: 0x41, count: 10), "the backup is kept")
+        XCTAssertEqual(UndoLog.mostRecent(deviceRoot: root)?.entries, before.entries, "the entry is kept")
+
+        // A later, working undo still restores it.
+        let retry = try XCTUnwrap(UndoLog.undoMostRecent(deviceRoot: root))
+        XCTAssertEqual(retry.restored, 1)
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10))
+    }
+
+    func testSyncReplacingAFileKeepsTheOldOneIfTheCopyFails() throws {
+        // A replace whose source has vanished must leave the player's file alone.
+        let root = tmp.appendingPathComponent("device")
+        let dest = root.appendingPathComponent("Music/A/B/01 Song.mp3")
+        try makeFile(dest, bytes: 10)
+        let missing = tmp.appendingPathComponent("library/gone.mp3")
+        let track = Track(sourceURL: missing, title: "Song", artist: "A", album: "B", trackNumber: 1, fileSize: 10)
+        let plan = SyncPlan(actions: [SyncAction(kind: .replace, track: track, devicePath: "/Music/A/B/01 Song.mp3")])
+
+        let result = try SyncEngine(artworkOptimizer: nil).execute(plan: plan, deviceRoot: root)
+        XCTAssertEqual(result.failed.count, 1)
+        XCTAssertEqual(try Data(contentsOf: dest), Data(repeating: 0x41, count: 10))
+    }
+
     /// Regression: NSTemporaryDirectory() on macOS lives under /var, a symlink
     /// to /private/var. Comparing an unresolved root against resolved
     /// enumerator paths made every device file invisible, so each sync

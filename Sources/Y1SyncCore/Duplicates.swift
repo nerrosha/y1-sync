@@ -102,6 +102,20 @@ public struct DuplicateGroup: Sendable, Identifiable {
         return true
     }
 
+    /// Split `groups` into those an automatic clean-up may touch and those it
+    /// must leave for the user. With `includeUnsafe` (the CLI's `--all`)
+    /// every group is cleaned.
+    public static func partitionForCleanup(_ groups: [DuplicateGroup], deviceRoot: URL?,
+                                           includeUnsafe: Bool, limits: PlayerLimits = .none)
+        -> (clean: [DuplicateGroup], skipped: [DuplicateGroup]) {
+        guard !includeUnsafe else { return (groups, []) }
+        var clean: [DuplicateGroup] = [], skipped: [DuplicateGroup] = []
+        for g in groups {
+            if g.isSafeToAutoClean(deviceRoot: deviceRoot, limits: limits) { clean.append(g) } else { skipped.append(g) }
+        }
+        return (clean, skipped)
+    }
+
     /// Bytes freed when only the keeper stays, for the given limits.
     public func wastedBytes(limits: PlayerLimits) -> Int64 {
         let kept = keeper(limits: limits)

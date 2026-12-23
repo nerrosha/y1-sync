@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- AppIcon.svg scaled about the centre so the squircle spans 206/256 (80.5 %) of the canvas, the macOS Dock margin. -->
+  <g transform="translate(18.1333 18.1333) scale(0.858333)">
+    <rect x="8" y="8" width="240" height="240" rx="54" fill="#7CC6F2" />
+    <path d="M52 156 C36 140 40 112 62 106 C60 80 90 64 110 78 C122 52 166 54 174 82 C202 76 222 100 212 122 C232 134 228 166 206 172 C200 196 164 204 146 190 C128 206 92 202 84 182 C64 186 46 172 52 156 Z" fill="#141414" />
+    <g transform="rotate(-6 134 136)">
+      <ellipse cx="111" cy="136" rx="12.5" ry="21" fill="#FFFFFF" />
+      <ellipse cx="157" cy="136" rx="12.5" ry="21" fill="#FFFFFF" />
+    </g>
+    <g transform="translate(-18 30)">
+      <path d="M188 60 L188 32 L210 26 L210 54" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="182" cy="62" rx="9" ry="7" transform="rotate(-20 182 62)" fill="#FFFFFF" />
+      <ellipse cx="204" cy="56" rx="9" ry="7" transform="rotate(-20 204 56)" fill="#FFFFFF" />
+    </g>
+  </g>
+</svg>

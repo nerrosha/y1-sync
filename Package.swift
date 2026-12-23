@@ -24,6 +24,8 @@ products.append(.executable(name: "Y1SyncApp", targets: ["Y1SyncApp"]))
 // dylib of the owning target, and only library targets can produce one.
 targets.append(.target(name: "Y1SyncAppUI", dependencies: ["Y1SyncCore"]))
 targets.append(.executableTarget(name: "Y1SyncApp", dependencies: ["Y1SyncAppUI"]))
+// The app's view logic and updater (CryptoKit, AppKit), so tested on macOS only.
+targets.append(.testTarget(name: "Y1SyncAppUITests", dependencies: ["Y1SyncAppUI", "Y1SyncCore"]))
 #endif
 
 let package = Package(
