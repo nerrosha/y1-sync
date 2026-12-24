@@ -163,13 +163,27 @@ final class UndoLogTests: XCTestCase {
         let b = UndoRecorder(deviceRoot: device)
         XCTAssertTrue(b.quarantine(second, path: "/second.txt"))
 
-        // Make the log's folder read-only so the new log cannot be written.
-        let logDir = device.appendingPathComponent(".y1sync")
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: logDir.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: logDir.path) }
+        // Make the log write fail on every platform (POSIX permissions are ignored
+        // for directories on Windows): move the real log aside and put a non-empty
+        // directory where undo-log.json belongs, so both a direct write and an
+        // atomic rename-replace onto that path fail. It is put back before asserting.
+        let fm = FileManager.default
+        let logFile = UndoLog.logURL(deviceRoot: device)
+        let savedLog = logFile.deletingLastPathComponent().appendingPathComponent("undo-log.saved")
+        try fm.moveItem(at: logFile, to: savedLog)
+        try fm.createDirectory(at: logFile, withIntermediateDirectories: true)
+        try "x".write(to: logFile.appendingPathComponent("placeholder.txt"), atomically: true, encoding: .utf8)
+        var restored = false
+        func restoreLog() {
+            guard !restored else { return }
+            restored = true
+            try? fm.removeItem(at: logFile)
+            try? fm.moveItem(at: savedLog, to: logFile)
+        }
+        defer { restoreLog() }
 
         XCTAssertFalse(b.finish(label: "second"), "a failed write is reported")
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: logDir.path)
+        restoreLog()
 
         let current = try XCTUnwrap(UndoLog.mostRecent(deviceRoot: device))
         XCTAssertEqual(current.id, previous.id, "the previous session is still the undoable one")
