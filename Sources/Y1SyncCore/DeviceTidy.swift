@@ -432,7 +432,12 @@ extension DeviceTidy {
             let playlistDir = (engine.devicePath(of: url, root: deviceRoot) as NSString).deletingLastPathComponent
 
             var changed = false
-            let lines = text.components(separatedBy: "\n").map { line -> String in
+            // Split on the "\n" scalar: on Windows "\r\n" is one Character, so
+            // components(separatedBy: "\n") would never split CRLF playlists.
+            let lines = text.unicodeScalars
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { String(String.UnicodeScalarView($0)) }
+                .map { line -> String in
                 let hasCR = line.hasSuffix("\r")
                 let body = hasCR ? String(line.dropLast()) : line
                 let entry = body.trimmingCharacters(in: .whitespaces)
