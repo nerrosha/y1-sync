@@ -29,7 +29,6 @@ songs the player never lists, cut-off files that will not play, hundreds of mega
 of duplicates. **Y1 Sync** is a native Mac app (and a command-line tool) that syncs a
 library to the player and cleans up what is already there.
 
-> **Note:** the screenshots and the 4-tab layout below are from the `feat/groove-puff-redesign` branch. The latest published release, [v1.0.0](https://github.com/nerrosha/y1-sync/releases/tag/v1.0.0), still has the earlier layout.
 
 ## Screenshots
 
@@ -109,7 +108,7 @@ firmware are very welcome** (see [Contributing](CONTRIBUTING.md)).
 
 ### macOS
 
-**Download** the latest `Y1-Sync-<version>-macOS.zip` from [Releases](https://github.com/nerrosha/y1-sync/releases), unzip it and drag **Y1 Sync** to Applications. It runs on macOS 14 or newer, on Apple silicon and Intel. The latest release is v1.0.0, which predates the redesign on this branch.
+**Download** the latest `Y1-Sync-<version>-macOS.zip` from [Releases](https://github.com/nerrosha/y1-sync/releases), unzip it and drag **Y1 Sync** to Applications. It runs on macOS 14 or newer, on Apple silicon and Intel. The latest release is [v1.1.0](https://github.com/nerrosha/y1-sync/releases/latest), which has the redesign shown above.
 
 The app is not notarized (no paid Apple developer account), so the first time macOS says it cannot verify it. Either right-click the app, then **Open**, then **Open**, or run once:
 
@@ -127,8 +126,6 @@ cd y1-sync
 ./build-app.sh
 open "build/Y1 Sync.app"
 ```
-
-To build this redesign before it is released, add `git checkout feat/groove-puff-redesign` after `cd y1-sync`.
 
 **The player does not mount until you enable USB storage on the player itself.** This is
 the usual reason nothing shows up.
